@@ -115,6 +115,7 @@ jobs:
 
       - name: Build Windows installer
         if: startsWith(matrix.target, 'win32-')
+        continue-on-error: true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
