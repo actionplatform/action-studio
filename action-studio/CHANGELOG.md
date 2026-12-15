@@ -4,6 +4,19 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.8]
+
+### Added
+- Windows installer (Inno Setup) next to the zip, per user, with an optional PATH entry.
+- Quick setup check for the platform plugin (skills and rules) with a one-click install; Claude runs load it with `--plugin-dir`.
+- Codex, Gemini and Copilot runs get a skills index in the briefing; Codex launches the pinned CLI.
+- Tests and Quality run in parallel with one combined self-heal prompt.
+
+### Fixed
+- Release build: the initiative slug regex no longer breaks the one-byte startup bundle check.
+- Task cost counts Claude's cumulative total once per process.
+- The pinned CLI install picks the right Python interpreter on Windows.
+
 ### Added
 - Initiatives: group tasks, order lanes with dependencies (`after` a stage of another lane), progress per initiative, briefing section for agents.
 - Local mode: use the IDE without a hosted platform. Folders become apps, notes live in `.action-platform/context`, issues, pull requests and CI go through `gh` and `git`. CI is skipped when a repository has no workflows.
