@@ -165,16 +165,21 @@ export function venvPythonPath(windows: boolean): readonly string[] {
 	return windows ? ['Scripts', 'python.exe'] : ['bin', 'python'];
 }
 
-/** Argv lists that build the pinned venv with uv when present, otherwise with python3 and pip. */
-export function cliInstallSteps(tool: { readonly uv?: string; readonly python?: string }, venv: string, python: string, pinned: string): readonly (readonly string[])[] | undefined {
+/** Interpreter commands to try, in order, as an argv prefix each. */
+export function pythonCandidates(windows: boolean): readonly (readonly string[])[] {
+	return windows ? [['python'], ['py', '-3']] : [['python3']];
+}
+
+/** Argv lists that build the pinned venv with uv when present, otherwise with the system Python and pip. */
+export function cliInstallSteps(tool: { readonly uv?: string; readonly python?: readonly string[] }, venv: string, python: string, pinned: string): readonly (readonly string[])[] | undefined {
 	const spec = `action-platform==${pinned}`;
 
 	if (tool.uv) {
 		return [[tool.uv, 'venv', '--quiet', venv], [tool.uv, 'pip', 'install', '--quiet', '--python', python, spec]];
 	}
 
-	if (tool.python) {
-		return [[tool.python, '-m', 'venv', venv], [python, '-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', spec]];
+	if (tool.python?.length) {
+		return [[...tool.python, '-m', 'venv', venv], [python, '-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', spec]];
 	}
 
 	return undefined;

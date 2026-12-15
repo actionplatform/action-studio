@@ -144,8 +144,8 @@ It runs `pnpm run watch` in the background and opens the editor with `./scripts/
 
 ## How this fork is maintained
 
-- `main` mirrors upstream `microsoft/vscode` and never receives our commits.
-- All work happens on the `action-studio` branch, rebased onto each stable VS Code tag. The current base is in `action-studio/upstream.json`.
+- `main` and `action-studio` both receive our commits and are kept equal.
+- Both are rebased onto each stable VS Code tag. The current base is in `action-studio/upstream.json`.
 - One commit per customization. Every commit that touches an upstream file is listed in [action-studio/PATCHES.md](action-studio/PATCHES.md) with the files and the conflict risk.
 - Our code lives in `action-studio/`, `src/vs/workbench/contrib/actionPlatform/` and `src/vs/platform/actionPlatformRequest/`.
 - `./action-studio/scripts/update-upstream.sh <tag>` rebases onto a new stable tag and updates `upstream.json`.

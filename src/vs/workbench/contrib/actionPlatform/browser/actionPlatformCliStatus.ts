@@ -48,7 +48,7 @@ function installText(resolution: ICliResolution): string | undefined {
 		case 'failed':
 			return localize('actionPlatform.cli.install.failed', "Pinned install failed: {0}", resolution.installError ?? '');
 		case 'unavailable':
-			return localize('actionPlatform.cli.install.unavailable', "Pinned install needs python3 or uv.");
+			return localize('actionPlatform.cli.install.unavailable', "Pinned install needs Python or uv.");
 		default:
 			return undefined;
 	}
