@@ -208,4 +208,11 @@ suite('ActionPlatform agents', () => {
 			},
 		]);
 	});
+
+	test('the Claude allowlist lets skills run and platform reads pass without a prompt', () => {
+		const launch = agentProvider('claude').buildLaunch({ worktree: WT, prompt: 'Brief', policy: 'recommended', mcpServer: DEFAULT_MCP_SERVER });
+		const allowed = launch.args[launch.args.indexOf('--allowedTools') + 1].split(',');
+
+		assert.deepStrictEqual(['Skill', 'mcp__action-platform__deployments_status', 'mcp__action-platform__pull_requests_merge'].map(tool => allowed.includes(tool)), [true, true, false]);
+	});
 });

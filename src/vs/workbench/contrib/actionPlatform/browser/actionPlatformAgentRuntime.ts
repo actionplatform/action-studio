@@ -157,7 +157,7 @@ export class ActionPlatformAgentRuntime extends Disposable implements IActionPla
 	private async launch(runId: string, run: IRun, options: IAgentLaunchOptions): Promise<void> {
 		const worktree = URI.file(options.worktree);
 		const cli = await this.platform.cliResolution().catch(() => undefined);
-		const server = cli && cliFeaturesEnabled(cli) && cli.path ? { ...DEFAULT_MCP_SERVER, command: cli.path } : undefined;
+		const server = cli && cliFeaturesEnabled(cli) && cli.path ? { ...DEFAULT_MCP_SERVER, command: cli.path, args: options.mcpProfile ? ['--profile', options.mcpProfile, ...DEFAULT_MCP_SERVER.args] : DEFAULT_MCP_SERVER.args } : undefined;
 		const files = server ? run.provider.configureMcp(server) : [];
 
 		for (const file of files) {
