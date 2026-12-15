@@ -15,6 +15,7 @@ import {
 	IMcpConfigFile,
 	IMcpServer,
 	JsonLineParser,
+	DEFAULT_MCP_SERVER,
 } from '../actionPlatformAgents.js';
 
 function mapCodexEvent(value: Record<string, unknown>): AgentEvent[] {
@@ -77,6 +78,7 @@ export class CodexAgent implements IAgentProvider {
 
 	buildLaunch(options: IAgentLaunchOptions): IAgentLaunch {
 		const args = ['exec'];
+		const server = options.mcpServer ?? DEFAULT_MCP_SERVER;
 
 		if (options.resumeSessionId) {
 			args.push('resume', options.resumeSessionId);
@@ -86,8 +88,8 @@ export class CodexAgent implements IAgentProvider {
 			'--json',
 			'--skip-git-repo-check',
 			...(options.policy === 'allowAll' ? ['--dangerously-bypass-approvals-and-sandbox'] : ['--sandbox', 'workspace-write']),
-			'-c', 'mcp_servers.action-platform.command="action-platform"',
-			'-c', 'mcp_servers.action-platform.args=["mcp","--remote"]',
+			'-c', `mcp_servers.${server.name}.command=${JSON.stringify(server.command)}`,
+			'-c', `mcp_servers.${server.name}.args=${JSON.stringify(server.args)}`,
 		);
 
 		if (!options.resumeSessionId) {

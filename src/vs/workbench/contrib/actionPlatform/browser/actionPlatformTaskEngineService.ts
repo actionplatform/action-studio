@@ -23,6 +23,7 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { AgentEvent, IToolCall } from '../common/actionPlatformAgents.js';
 import { GH_WORKFLOWS_ARGV, ghRunsArgv, hasGhWorkflows, parseCreatedIssue, parseGhRuns } from '../common/actionPlatformBackend.js';
 import { routeCandidates } from '../common/actionPlatformDefaults.js';
+import { buildSkillsIndex, IPlatformSkill, parseSkillFrontmatter, withSkillsIndex } from '../common/actionPlatformSkills.js';
 import { detectQualityCommands } from '../common/actionPlatformAutomation.js';
 import { IActionPlatformPipelines } from '../common/actionPlatformPipelines.js';
 import { IActionPlatformBackend } from './actionPlatformBackendService.js';
@@ -546,13 +547,42 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 		});
 	}
 
+	private async platformSkills(): Promise<IPlatformSkill[]> {
+		const installPath = this.detection.current?.claudePlugin?.installPath;
+
+		if (!installPath) {
+			return [];
+		}
+
+		const root = joinPath(URI.file(installPath), 'skills');
+		const skills: IPlatformSkill[] = [];
+
+		try {
+			const folder = await this.fileService.resolve(root);
+
+			for (const child of folder.children ?? []) {
+				const file = joinPath(child.resource, 'SKILL.md');
+				const meta = child.isDirectory ? parseSkillFrontmatter((await this.fileService.readFile(file).catch(() => undefined))?.value.toString() ?? '') : undefined;
+
+				if (meta) {
+					skills.push({ name: meta.name, description: meta.description, path: file.fsPath });
+				}
+			}
+		} catch {
+			return [];
+		}
+
+		return skills;
+	}
+
 	private async runAgent(request: IEngineAgentRequest, token: CancellationToken): Promise<IEngineAgentRun> {
 		const defaults = this.detection.defaults();
+		const prompt = request.lane.provider === 'claude' ? request.prompt : withSkillsIndex(request.prompt, buildSkillsIndex(await this.platformSkills()));
 		const { runId, result } = this.runtime.start({
 			provider: request.lane.provider,
 			options: {
 				worktree: request.worktree,
-				prompt: request.prompt,
+				prompt,
 				model: request.lane.model,
 				policy: defaults.permissionPolicy,
 				testCommand: request.testCommand,

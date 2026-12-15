@@ -67,6 +67,7 @@ export interface IAgentLaunchOptions {
 	readonly allowOnce?: readonly string[];
 	readonly mcpConfigPath?: string;
 	readonly pluginDir?: string;
+	readonly mcpServer?: IMcpServer;
 }
 
 export interface IAgentLaunch {

@@ -157,7 +157,8 @@ export class ActionPlatformAgentRuntime extends Disposable implements IActionPla
 	private async launch(runId: string, run: IRun, options: IAgentLaunchOptions): Promise<void> {
 		const worktree = URI.file(options.worktree);
 		const cli = await this.platform.cliResolution().catch(() => undefined);
-		const files = cli && cliFeaturesEnabled(cli) && cli.path ? run.provider.configureMcp({ ...DEFAULT_MCP_SERVER, command: cli.path }) : [];
+		const server = cli && cliFeaturesEnabled(cli) && cli.path ? { ...DEFAULT_MCP_SERVER, command: cli.path } : undefined;
+		const files = server ? run.provider.configureMcp(server) : [];
 
 		for (const file of files) {
 			await this.fileService.writeFile(joinPath(worktree, file.relativePath), VSBuffer.fromString(file.content));
@@ -167,7 +168,7 @@ export class ActionPlatformAgentRuntime extends Disposable implements IActionPla
 			await this.addExcludes(run.request.excludeFile, files.map(file => `/${file.relativePath.split('/')[0]}`));
 		}
 
-		const launch = run.provider.buildLaunch(options);
+		const launch = run.provider.buildLaunch(server ? { ...options, mcpServer: server } : options);
 
 		await this.platform.agentSpawn({
 			id: runId,
