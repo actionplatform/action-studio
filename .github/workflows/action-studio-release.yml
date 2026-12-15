@@ -113,6 +113,26 @@ jobs:
             fi
           done
 
+      - name: Build Windows installer
+        if: startsWith(matrix.target, 'win32-')
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install innosetup -y --no-progress
+          $arch = '${{ matrix.target }}'.Substring(6)
+          $version = $env:RELEASE_TAG.TrimStart('v')
+          $numeric = ($version -split '-')[0]
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          $source = (Resolve-Path "..\VSCode-${{ matrix.target }}").Path
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $iscc "/DArch=$arch" "/DAppVersion=$version" "/DNumericVersion=$numeric" "/DSourceDir=$source" "/DOutputDir=$env:GITHUB_WORKSPACE\dist" action-studio\installer\action-studio.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setup = "dist\action-studio-$version-win32-$arch-setup.exe"
+          if (-not (Test-Path $setup)) { throw "Missing $setup" }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $setup -Leaf)" | Out-File -FilePath "$setup.sha256" -Encoding ascii -NoNewline
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
