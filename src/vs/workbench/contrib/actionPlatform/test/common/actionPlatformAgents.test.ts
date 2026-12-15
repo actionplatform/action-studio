@@ -136,7 +136,7 @@ suite('ActionPlatform agents', () => {
 	});
 
 	test('launch building and MCP configuration per provider', () => {
-		const options = { worktree: WT, prompt: 'Brief', model: 'm', policy: 'recommended' as const, testCommand: ['pnpm', 'test'] };
+		const options = { worktree: WT, prompt: 'Brief', model: 'm', policy: 'recommended' as const, testCommand: ['pnpm', 'test'], mcpServer: DEFAULT_MCP_SERVER };
 		const summary = (['claude', 'codex', 'gemini', 'copilot'] as const).map(id => {
 			const provider = agentProvider(id);
 			const launch = provider.buildLaunch(options);
@@ -151,6 +151,7 @@ suite('ActionPlatform agents', () => {
 			{ id: 'copilot', command: 'copilot', cwd: WT, args: ['--prompt', '--allow-tool', 'write', '--allow-tool', 'shell(git add)', '--allow-tool', 'shell(git commit)', '--deny-tool', 'shell(git push)', '--additional-mcp-config', '@.action-studio/copilot-mcp.json', '--allow-tool', 'shell(pnpm test)', '--model', 'm'], mcp: ['.action-studio/copilot-mcp.json'], stdin: false },
 		]);
 		assert.ok(!JSON.stringify(agentProvider('claude').configureMcp(DEFAULT_MCP_SERVER)).match(/token|secret/i));
+		assert.deepStrictEqual((['claude', 'copilot'] as const).map(id => agentProvider(id).buildLaunch({ ...options, mcpServer: undefined }).args.some(arg => arg.includes('mcp-config'))), [false, false]);
 	});
 
 	test('Codex wires the MCP server from the resolved CLI path', () => {
@@ -183,7 +184,7 @@ suite('ActionPlatform agents', () => {
 	});
 
 	test('launch argv per provider and policy', () => {
-		const argv = (id: 'codex' | 'gemini' | 'copilot', policy: 'allowAll' | 'recommended' | 'strict') => agentProvider(id).buildLaunch({ worktree: WT, prompt: 'Brief', policy, testCommand: ['pnpm', 'test'] }).args.filter(arg => !arg.includes(',') && arg !== 'Brief');
+		const argv = (id: 'codex' | 'gemini' | 'copilot', policy: 'allowAll' | 'recommended' | 'strict') => agentProvider(id).buildLaunch({ worktree: WT, prompt: 'Brief', policy, testCommand: ['pnpm', 'test'], mcpServer: DEFAULT_MCP_SERVER }).args.filter(arg => !arg.includes(',') && arg !== 'Brief');
 		const result = (['codex', 'gemini', 'copilot'] as const).map(id => ({ id, allowAll: argv(id, 'allowAll'), recommended: argv(id, 'recommended'), strict: argv(id, 'strict') }));
 
 		assert.deepStrictEqual(result, [

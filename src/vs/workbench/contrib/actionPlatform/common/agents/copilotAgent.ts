@@ -38,7 +38,7 @@ export class CopilotAgent implements IAgentProvider {
 				'--allow-tool', 'shell(git commit)',
 				'--deny-tool', 'shell(git push)',
 			]),
-			'--additional-mcp-config', `@${options.mcpConfigPath ?? COPILOT_MCP_CONFIG}`,
+			...(options.mcpServer || options.mcpConfigPath ? ['--additional-mcp-config', `@${options.mcpConfigPath ?? COPILOT_MCP_CONFIG}`] : []),
 		];
 
 		if (!allowAll && options.testCommand?.length) {
