@@ -18,6 +18,7 @@ import { deriveTaskState, draftLane, ITask, LaneStage, lanesReadyToStart, TASK_S
 interface IScenario {
 	readonly tests?: number[];
 	readonly ci?: string[];
+	readonly ciConfigured?: boolean;
 	readonly write?: boolean;
 	readonly existingPullRequest?: boolean;
 	readonly issuePullRequests?: readonly { number: number; url: string; draft: boolean; branch: string }[];
@@ -101,7 +102,8 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 
 				return { number: 7, url: 'https://git/pr/7', draft: true };
 			},
-			ciRuns: async (_task, appId, branch) => ciRuns.get(appId) ?? [{ job: 'ci', number: 1, status: 'success', branch, sha: 'sha0' }],
+			ciRuns: async (_task, appId, branch) => scenario.ciConfigured === false ? [] : ciRuns.get(appId) ?? [{ job: 'ci', number: 1, status: 'success', branch, sha: 'sha0' }],
+			ciConfigured: scenario.ciConfigured === undefined ? undefined : async () => scenario.ciConfigured,
 			ciPrompt: async (_task, _appId, run) => `fix run ${run}`,
 			contextNotes: async () => [{ id: 'n', title: 'Note', body: 'Body' }],
 			gitflowRules: async () => undefined,
@@ -460,6 +462,22 @@ suite('ActionPlatform task engine', () => {
 			[LaneStage.Merged, ['cli deployments create', 'cli deployments list', 'cli deployments wait', 'cli deployments create', 'cli deployments list', 'cli deployments wait']],
 			[LaneStage.DeployDev, ['cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list']],
 		]);
+	});
+
+	test('a lane skips the CI stage when the repository has no workflows and still reaches merge', async () => {
+		const h = harness(makeTask(), { ciConfigured: false, autoReview: true, deploy: { scope: 'dev' } });
+
+		await h.engine.runLane('T-1', 'api', CancellationToken.None);
+		h.engine.dispose();
+
+		const lane = laneSummary(h.task)[0];
+
+		assert.deepStrictEqual({ stage: lane.stage, status: lane.status, ci: h.task.apps[0].stages?.find(record => record.stage === LaneStage.Ci)?.output, merged: h.calls.includes('cli merge') }, {
+			stage: LaneStage.Merged,
+			status: 'done',
+			ci: 'CI skipped: the repository has no CI workflows',
+			merged: true,
+		});
 	});
 
 	test('CI failure feeds the fix prompt back and retries', async () => {
