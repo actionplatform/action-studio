@@ -271,6 +271,34 @@ export interface IEnginePorts {
 	routeCandidates?(): readonly IRouteCandidate[];
 	event?(taskId: string, appId: string, kind: string, text: string): void;
 	initiative?(task: ITask): { readonly initiative: IInitiative; readonly tasks: readonly ITask[] } | undefined;
+	translate?(cwd: string, title: string, description: string): Promise<{ readonly title: string; readonly description: string } | undefined>;
+}
+
+export function translationPrompt(title: string, description: string): string {
+	return [
+		'Translate the task below into English for a GitHub issue.',
+		'Keep code, identifiers, paths, URLs, app names and Markdown exactly as they are. If the text is already English, return it unchanged.',
+		'Reply with JSON only, no code fence and no commentary: {"title": "...", "description": "..."}',
+		'',
+		JSON.stringify({ title, description }),
+	].join('\n');
+}
+
+export function parseTranslation(output: string): { readonly title: string; readonly description: string } | undefined {
+	const start = output.indexOf('{');
+	const end = output.lastIndexOf('}');
+
+	if (start < 0 || end <= start) {
+		return undefined;
+	}
+
+	try {
+		const value = JSON.parse(output.slice(start, end + 1)) as { title?: unknown; description?: unknown };
+
+		return typeof value.title === 'string' && value.title.trim() && typeof value.description === 'string' ? { title: value.title.trim(), description: value.description.trim() } : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 export interface ILaneChange {
@@ -802,8 +830,15 @@ export class TaskEngine {
 			}
 
 			const first = task.apps[0];
-			const body = `${task.description}\n\nApps: ${task.apps.map(app => app.appName).join(', ')}\n\nCreated by Action Studio (${task.id}).`;
-			const issue = await this.platformCall(() => this.ports.platform.createIssue(task, first.appId, { title: task.title, body, labels: ['action-studio'] }));
+			const repo = this.ports.app(task, first)?.repo;
+			const translated = repo ? await this.ports.translate?.(repo, task.title, task.description).catch(() => undefined) : undefined;
+
+			if (translated && (translated.title !== task.title || translated.description !== task.description)) {
+				await this.ports.store.update(taskId, current => ({ ...current, title: translated.title, description: translated.description }));
+			}
+
+			const body = `${this.task(taskId).description}\n\nApps: ${task.apps.map(app => app.appName).join(', ')}\n\nCreated by Action Studio (${task.id}).`;
+			const issue = await this.platformCall(() => this.ports.platform.createIssue(task, first.appId, { title: this.task(taskId).title, body, labels: ['action-studio'] }));
 
 			await this.ports.store.update(taskId, current => ({ ...current, issue }));
 		})();

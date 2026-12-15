@@ -12,7 +12,7 @@ import { IActionPlatformPipelineRun } from '../../common/actionPlatformPipelines
 import { ICheckpoint, ICheckpointPort } from '../../common/contextEngine/checkpoints.js';
 import { guardEvent, IGuardStep } from '../../common/contextEngine/executionGuard.js';
 import { IMemoryPort, IMemoryState } from '../../common/contextEngine/memory.js';
-import { branchName, CHECKPOINT_SKIPPED, detectInstallCommand, detectTestCommand, stripAiAttribution, IEngineAgentRun, IEnginePorts, IEnginePullRequestState, isConventionalCommit, slugify, TaskEngine } from '../../common/actionPlatformTaskEngine.js';
+import { branchName, CHECKPOINT_SKIPPED, detectInstallCommand, detectTestCommand, stripAiAttribution, IEngineAgentRun, IEnginePorts, IEnginePullRequestState, isConventionalCommit, parseTranslation, slugify, TaskEngine, translationPrompt } from '../../common/actionPlatformTaskEngine.js';
 import { deriveTaskState, draftLane, ITask, LaneStage, lanesReadyToStart, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
 
 interface IScenario {
@@ -789,5 +789,15 @@ suite('ActionPlatform task engine', () => {
 			refused({ op: 'fetch', repo, branch: '--upload-pack=evil' }),
 			buildTaskGitCommand({ op: 'worktreeAdd', repo, path: `${repo}/.worktrees/12-x`, branch: 'feature/12-x', base: 'develop', existing: false }),
 		], [true, false, true, true, true, true, { cwd: repo, args: ['worktree', 'add', '-b', 'feature/12-x', '--', `${repo}/.worktrees/12-x`, 'origin/develop'] }]);
+	});
+
+	test('translation prompt and reply', () => {
+		assert.deepStrictEqual([
+			translationPrompt('Auditoria', 'Ver seguranca').includes('{"title":"Auditoria","description":"Ver seguranca"}'),
+			parseTranslation('{"title": " Security audit ", "description": "Check security"}'),
+			parseTranslation('Here: {"title": "A", "description": ""} done'),
+			parseTranslation('{"title": "", "description": "x"}'),
+			parseTranslation('not json'),
+		], [true, { title: 'Security audit', description: 'Check security' }, { title: 'A', description: '' }, undefined, undefined]);
 	});
 });
