@@ -24,6 +24,7 @@ import {
 	ITaskGitResult,
 	TaskGitRequest,
 } from '../../../../platform/actionPlatformRequest/common/actionPlatformGit.js';
+import { IClaudePluginDetection } from '../../../../platform/actionPlatformRequest/common/actionPlatformClaudePlugin.js';
 import { ICliResolution } from '../../../../platform/actionPlatformRequest/common/actionPlatformCliVersion.js';
 import { ActionPlatformRequestCommand, CLI_RESOLUTION_EVENT } from '../../../../platform/actionPlatformRequest/common/actionPlatformRequest.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
@@ -61,6 +62,7 @@ export interface IActionPlatformService {
 	readonly onDidChangeCliResolution: Event<ICliResolution>;
 	cliResolution(refresh?: boolean): Promise<ICliResolution>;
 	installCli(): Promise<ICliResolution>;
+	installClaudePlugin(): Promise<IClaudePluginDetection>;
 }
 
 export class ActionPlatformService extends Disposable implements IActionPlatformService {
@@ -152,6 +154,10 @@ export class ActionPlatformService extends Disposable implements IActionPlatform
 
 	installCli(): Promise<ICliResolution> {
 		return this.git<ICliResolution>(ActionPlatformRequestCommand.CliInstall, {});
+	}
+
+	installClaudePlugin(): Promise<IClaudePluginDetection> {
+		return this.git<IClaudePluginDetection>(ActionPlatformRequestCommand.ClaudePluginInstall, {});
 	}
 
 	private git<T>(command: ActionPlatformRequestCommand, arg: object): Promise<T> {

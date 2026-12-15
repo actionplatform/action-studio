@@ -196,6 +196,7 @@ export const enum SetupCheckId {
 	Workspace = 'workspace',
 	Agents = 'agents',
 	Mcp = 'mcp',
+	Skills = 'skills',
 	Git = 'git',
 }
 
@@ -205,6 +206,7 @@ export interface ISetupCheck {
 	readonly id: SetupCheckId;
 	readonly status: SetupCheckStatus;
 	readonly detail: string;
+	readonly fixable?: boolean;
 }
 
 export interface ISetupFacts {
@@ -226,6 +228,9 @@ export interface ISetupTexts {
 	agents(list: string): string;
 	noMcp(): string;
 	mcp(version: string, providers: string): string;
+	noClaude(): string;
+	noSkills(): string;
+	skills(version: string): string;
 	noGit(): string;
 	oldGit(version: string): string;
 	git(version: string): string;
@@ -235,6 +240,7 @@ export function setupChecks(facts: ISetupFacts, texts: ISetupTexts): ISetupCheck
 	const installed = (facts.tools?.clis ?? []).filter(cli => cli.installed);
 	const writable = facts.scopes.includes('write');
 	const gitVersion = facts.tools?.git;
+	const hasClaude = installed.some(cli => cli.id === 'claude');
 
 	return [
 		{
@@ -256,6 +262,12 @@ export function setupChecks(facts: ISetupFacts, texts: ISetupTexts): ISetupCheck
 			id: SetupCheckId.Mcp,
 			status: facts.tools?.actionPlatform && installed.length ? 'pass' : 'warn',
 			detail: facts.tools?.actionPlatform ? texts.mcp(facts.tools.actionPlatform, installed.map(cli => cli.id).join(', ')) : texts.noMcp()
+		},
+		{
+			id: SetupCheckId.Skills,
+			status: facts.tools?.claudePlugin?.installed ? 'pass' : 'warn',
+			detail: facts.tools?.claudePlugin?.installed ? texts.skills(facts.tools.claudePlugin.version ?? '') : hasClaude ? texts.noSkills() : texts.noClaude(),
+			fixable: !facts.tools?.claudePlugin?.installed && hasClaude
 		},
 		{
 			id: SetupCheckId.Git,

@@ -186,6 +186,7 @@ const checkNames: Record<SetupCheckId, string> = {
 	[SetupCheckId.Workspace]: localize('actionPlatform.setup.workspace', "Workspace and apps"),
 	[SetupCheckId.Agents]: localize('actionPlatform.setup.agents', "Agent CLIs"),
 	[SetupCheckId.Mcp]: localize('actionPlatform.setup.mcp', "Platform MCP"),
+	[SetupCheckId.Skills]: localize('actionPlatform.setup.skills', "Platform skills and rules"),
 	[SetupCheckId.Git]: localize('actionPlatform.setup.git', "Git worktrees"),
 };
 
@@ -200,6 +201,9 @@ const checkTexts = {
 	agents: (list: string) => localize('actionPlatform.setup.agentsFound', "Found: {0}.", list),
 	noMcp: () => localize('actionPlatform.setup.noMcp', "The action-platform CLI was not found. Agents get platform data in the briefing instead."),
 	mcp: (version: string, providers: string) => localize('actionPlatform.setup.mcpFound', "action-platform {0}; its MCP server is configured in each task worktree for {1}.", version, providers),
+	noClaude: () => localize('actionPlatform.setup.noClaude', "Install Claude Code to use the platform skills."),
+	noSkills: () => localize('actionPlatform.setup.noSkills', "The action-platform Claude plugin is not installed. Agents run without the platform skills."),
+	skills: (version: string) => localize('actionPlatform.setup.skillsFound', "action-platform plugin {0}; agents load its skills on every run.", version),
 	noGit: () => localize('actionPlatform.setup.noGit', "Git was not found."),
 	oldGit: (version: string) => localize('actionPlatform.setup.oldGit', "{0} is too old. Install git 2.17 or newer.", version),
 	git: (version: string) => localize('actionPlatform.setup.gitFound', "{0}.", version),
@@ -211,6 +215,7 @@ export class ActionPlatformQuickSetupEditor extends EditorPane {
 
 	private root: HTMLElement | undefined;
 	private checks: ISetupCheck[] | undefined;
+	private installError: string | undefined;
 	private readonly renderStore = this._register(new MutableDisposable<DisposableStore>());
 
 	constructor(
@@ -219,6 +224,7 @@ export class ActionPlatformQuickSetupEditor extends EditorPane {
 		@IThemeService themeService: IThemeService,
 		@IStorageService private readonly storage: IStorageService,
 		@IActionPlatformBackend private readonly backend: IActionPlatformBackend,
+		@IActionPlatformService private readonly platform: IActionPlatformService,
 		@IActionPlatformWorkspaces private readonly workspaces: IActionPlatformWorkspaces,
 		@IActionPlatformAgentDetection private readonly detection: IActionPlatformAgentDetection,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
@@ -260,6 +266,21 @@ export class ActionPlatformQuickSetupEditor extends EditorPane {
 		this.render();
 	}
 
+	private async installSkills(button: HTMLButtonElement): Promise<void> {
+		button.disabled = true;
+		button.textContent = localize('actionPlatform.setup.installing', "Installing…");
+
+		this.installError = undefined;
+
+		try {
+			await this.platform.installClaudePlugin();
+		} catch (err) {
+			this.installError = toErrorMessage(err);
+		}
+
+		await this.run(true);
+	}
+
 	private render(): void {
 		if (!this.root) {
 			return;
@@ -293,6 +314,17 @@ export class ActionPlatformQuickSetupEditor extends EditorPane {
 				append(row, $(`span.ap-t-status.${check.status}`)).textContent = check.status === 'pass' ? localize('actionPlatform.setup.pass', "Pass") : check.status === 'warn' ? localize('actionPlatform.setup.warn', "Warning") : localize('actionPlatform.setup.fail', "Fail");
 				append(row, $('span.ap-t-check-name')).textContent = checkNames[check.id];
 				append(row, $('span.ap-t-muted')).textContent = check.detail;
+
+				if (check.fixable) {
+					const fix = append(row, $('button.ap-t-btn')) as HTMLButtonElement;
+
+					fix.textContent = localize('actionPlatform.setup.installSkills', "Install Plugin");
+					store.add(addDisposableListener(fix, EventType.CLICK, () => this.installSkills(fix)));
+
+					if (this.installError) {
+						append(row, $('span.ap-t-muted')).textContent = this.installError;
+					}
+				}
 			}
 		}
 

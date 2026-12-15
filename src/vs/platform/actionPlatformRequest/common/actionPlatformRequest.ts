@@ -21,6 +21,7 @@ export const enum ActionPlatformRequestCommand {
 	AgentSignal = 'agentSignal',
 	CliResolution = 'cliResolution',
 	CliInstall = 'cliInstall',
+	ClaudePluginInstall = 'claudePluginInstall',
 }
 
 export type ActionPlatformKeyringResult =

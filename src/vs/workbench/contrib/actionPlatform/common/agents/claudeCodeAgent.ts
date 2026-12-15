@@ -120,6 +120,10 @@ export class ClaudeCodeAgent implements IAgentProvider {
 			'--settings', JSON.stringify({ includeCoAuthoredBy: false, attribution: { commit: '', pr: '' } }),
 		];
 
+		if (options.pluginDir) {
+			args.push('--plugin-dir', options.pluginDir);
+		}
+
 		if (options.policy !== 'allowAll') {
 			args.push('--disallowedTools', CLAUDE_DISALLOWED_TOOLS.filter(tool => !options.allowOnce?.includes(tool)).join(','));
 		}

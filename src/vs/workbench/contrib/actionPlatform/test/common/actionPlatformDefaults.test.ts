@@ -6,6 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { gitSupportsWorktrees, ICliDetection, parseCliVersion, parseGitVersion } from '../../../../../platform/actionPlatformRequest/common/actionPlatformAgentProcess.js';
+import { claudePluginInstallSteps, parseClaudePlugin } from '../../../../../platform/actionPlatformRequest/common/actionPlatformClaudePlugin.js';
 import { ActionPlatformTaskSettings, isOwnedSetting, RECOMMENDED_SETTINGS, resetToRecommended, resolveDefaults, setupChecks } from '../../common/actionPlatformDefaults.js';
 
 const read = (overrides: Partial<Record<ActionPlatformTaskSettings, unknown>> = {}) => (key: ActionPlatformTaskSettings) => Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : RECOMMENDED_SETTINGS[key];
@@ -70,7 +71,31 @@ suite('ActionPlatform defaults', () => {
 		const texts = new Proxy({}, { get: (_target, name) => (...args: unknown[]) => `${String(name)}(${args.join('|')})` }) as Parameters<typeof setupChecks>[1];
 
 		assert.deepStrictEqual(setupChecks({ signedIn: true, scopes: ['read'], root: '/r', clonedApps: 0, tools: { clis: [cli('claude', true)], git: 'git version 2.40.0' } }, texts).map(check => `${check.id}:${check.status}`), [
-			'signedIn:warn', 'workspace:warn', 'agents:pass', 'mcp:warn', 'git:pass'
+			'signedIn:warn', 'workspace:warn', 'agents:pass', 'mcp:warn', 'skills:warn', 'git:pass'
+		]);
+	});
+
+	test('Claude plugin detection and install steps', () => {
+		const entry = (version: string, lastUpdated: string) => ({ scope: 'user', installPath: `/p/${version}`, version, lastUpdated });
+		const installed = JSON.stringify({ version: 2, plugins: { 'action-platform@action-platform': [entry('0.5.0', '2026-01-01'), entry('0.6.1', '2026-02-01')], 'other@x': [entry('9.0.0', '2026-03-01')] } });
+		const marketplaces = JSON.stringify({ 'action-platform': { source: { source: 'github', repo: 'actionplatform/action-platform-mcp' } } });
+
+		assert.deepStrictEqual([
+			parseClaudePlugin(installed, marketplaces),
+			parseClaudePlugin(installed, undefined),
+			parseClaudePlugin('not json', '[]'),
+			parseClaudePlugin(JSON.stringify({ plugins: { 'action-platform@action-platform': [{ scope: 'user' }] } }), marketplaces),
+			claudePluginInstallSteps({ marketplace: false }),
+			claudePluginInstallSteps({ marketplace: true }),
+			setupChecks({ signedIn: true, scopes: ['write'], root: '/r', clonedApps: 1, tools: { clis: [cli('claude', true)], claudePlugin: { installed: false, marketplace: false } } }, new Proxy({}, { get: (_target, name) => () => String(name) }) as Parameters<typeof setupChecks>[1]).filter(check => check.id === 'skills'),
+		], [
+			{ installed: true, marketplace: true, version: '0.6.1', installPath: '/p/0.6.1' },
+			{ installed: true, marketplace: false, version: '0.6.1', installPath: '/p/0.6.1' },
+			{ installed: false, marketplace: false },
+			{ installed: false, marketplace: true },
+			[['plugins', 'marketplace', 'add', 'actionplatform/action-platform-mcp'], ['plugins', 'install', 'action-platform@action-platform']],
+			[['plugins', 'install', 'action-platform@action-platform']],
+			[{ id: 'skills', status: 'warn', detail: 'noSkills', fixable: true }],
 		]);
 	});
 });

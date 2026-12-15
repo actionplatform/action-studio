@@ -17,6 +17,7 @@ export const DEFAULT_GITFLOW_RULES = [
 	'Never add AI attribution to commits, pull request titles or bodies: no "Generated with Claude Code", no Co-Authored-By trailer, no robot emoji signature.',
 	'Never push, open pull requests or merge yourself: Action Studio does it after the tests pass.',
 	'Use the action-platform MCP tools to read platform data. Never call its HTTP API directly.',
+	'Use the action-platform skills (orient, start-branch, open-pull-request, ci-failures and the others) for platform workflows before improvising.',
 	'Do not install packages, use the network or touch files outside the worktree. Ask first when you need to: Action Studio shows the request to the developer.',
 	'Never ask the developer a question and never wait for an answer: nobody is watching. When information is missing, pick the safest reasonable option yourself, write the assumption in the commit body, and finish the work with the commits. A sibling repository you need is usually next to the parent of this worktree: read it from there.',
 	'When the work splits into independent parts (separate files, modules or checks), run them in parallel with subagents, then integrate the results in this worktree and verify them before you finish.',

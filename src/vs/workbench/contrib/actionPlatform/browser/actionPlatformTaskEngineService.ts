@@ -558,6 +558,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				testCommand: request.testCommand,
 				resumeSessionId: this.runtime.provider(request.lane.provider).supportsResume ? request.resumeSessionId : undefined,
 				allowOnce: request.allowOnce,
+				pluginDir: this.detection.current?.claudePlugin?.installPath,
 			},
 			excludeFile: joinPath(URI.file(request.repo), '.git', 'info', 'exclude'),
 			timeoutMinutes: defaults.timeoutMinutes,

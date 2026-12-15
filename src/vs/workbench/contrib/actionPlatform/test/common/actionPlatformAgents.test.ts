@@ -140,6 +140,17 @@ suite('ActionPlatform agents', () => {
 		assert.ok(!JSON.stringify(agentProvider('claude').configureMcp(DEFAULT_MCP_SERVER)).match(/token|secret/i));
 	});
 
+	test('Claude loads the platform plugin only when its directory is known', () => {
+		const base = { worktree: WT, prompt: 'Brief', policy: 'recommended' as const };
+		const flag = (pluginDir?: string) => {
+			const args = agentProvider('claude').buildLaunch({ ...base, pluginDir }).args;
+
+			return args.includes('--plugin-dir') ? args[args.indexOf('--plugin-dir') + 1] : undefined;
+		};
+
+		assert.deepStrictEqual([flag('/plugins/action-platform/0.6.1'), flag()], ['/plugins/action-platform/0.6.1', undefined]);
+	});
+
 	test('allow all never asks and lets Claude bypass its own prompts', () => {
 		const call = (name: string, input: Record<string, unknown>) => ({ id: '1', name, input });
 		const decisions = [call('Bash', { command: 'git push origin HEAD' }), call('WebFetch', { url: 'https://x' }), call('Skill', {}), call('Edit', { file_path: '/etc/hosts' })].map(entry => evaluatePolicy(entry, WT, 'allowAll').allowed);

@@ -37,7 +37,7 @@ import {
 import { IActionPlatformGitCloneRequest, IActionPlatformGitStatusRequest, TaskGitRequest } from '../common/actionPlatformGit.js';
 import { AGENT_PROCESS_EVENT, IAgentSignalRequest, IAgentSpawnRequest, IAgentWriteRequest, ICommandRunRequest } from '../common/actionPlatformAgentProcess.js';
 import { gitClone, gitPull, gitStatus, taskGit } from './actionPlatformGit.js';
-import { AgentProcesses, detectTools, runCommand } from './actionPlatformAgents.js';
+import { AgentProcesses, detectTools, installClaudePlugin, runCommand } from './actionPlatformAgents.js';
 
 export class ActionPlatformRequestChannel extends Disposable implements IServerChannel {
 
@@ -95,6 +95,8 @@ export class ActionPlatformRequestChannel extends Disposable implements IServerC
 				return await this.cli.resolve((arg as { refresh?: boolean } | undefined)?.refresh === true) as T;
 			case ActionPlatformRequestCommand.CliInstall:
 				return await this.cli.install() as T;
+			case ActionPlatformRequestCommand.ClaudePluginInstall:
+				return await installClaudePlugin() as T;
 			default:
 				throw new Error(`Unknown command: ${command}`);
 		}
