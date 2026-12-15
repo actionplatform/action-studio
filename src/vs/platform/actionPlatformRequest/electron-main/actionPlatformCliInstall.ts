@@ -16,6 +16,7 @@ import {
 	ICliCandidate,
 	ICliResolution,
 	isHealthyPinned,
+	pythonCandidates,
 	resolveCliSource,
 	venvCliPath,
 	venvPythonPath,
@@ -123,6 +124,18 @@ export class ActionPlatformCliManager extends Disposable implements ICliLocator 
 		return this.resolve(true);
 	}
 
+	private async findPython(): Promise<readonly string[] | undefined> {
+		for (const candidate of pythonCandidates(isWindows)) {
+			const found = await which(candidate[0]);
+
+			if (found) {
+				return [found, ...candidate.slice(1)];
+			}
+		}
+
+		return undefined;
+	}
+
 	private async doInstall(): Promise<ICliResolution> {
 		const root = this.root;
 		const pin = this.pin;
@@ -131,11 +144,11 @@ export class ActionPlatformCliManager extends Disposable implements ICliLocator 
 			return this.setState('unavailable');
 		}
 
-		const [uv, python] = await Promise.all([which('uv'), which(isWindows ? 'python' : 'python3')]);
+		const [uv, python] = await Promise.all([which('uv'), this.findPython()]);
 		const steps = cliInstallSteps({ uv, python }, root, join(root, ...venvPythonPath(isWindows)), pin.pinned);
 
 		if (!steps) {
-			this.logService.warn('[action-platform cli] neither uv nor python3 found, pinned install skipped');
+			this.logService.warn('[action-platform cli] neither uv nor python found, pinned install skipped');
 
 			return this.setState('unavailable');
 		}

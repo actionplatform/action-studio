@@ -14,7 +14,9 @@ import {
 	resolveCliSource,
 	satisfiesRange,
 	Semver,
+	pythonCandidates,
 	venvCliPath,
+	venvPythonPath,
 } from '../../../../../platform/actionPlatformRequest/common/actionPlatformCliVersion.js';
 import product from '../../../../../platform/product/common/product.js';
 
@@ -69,15 +71,19 @@ suite('ActionPlatform CLI version', () => {
 
 	test('builds the install steps for uv and python', () => {
 		assert.deepStrictEqual({
-			uv: cliInstallSteps({ uv: 'uv', python: 'python3' }, '/v', '/v/bin/python', '0.87.1'),
-			python: cliInstallSteps({ python: 'python3' }, '/v', '/v/bin/python', '0.87.1'),
+			uv: cliInstallSteps({ uv: 'uv', python: ['python3'] }, '/v', '/v/bin/python', '0.87.1'),
+			python: cliInstallSteps({ python: ['python3'] }, '/v', '/v/bin/python', '0.87.1'),
 			none: cliInstallSteps({}, '/v', '/v/bin/python', '0.87.1'),
-			paths: [venvCliPath(false), venvCliPath(true)],
+			windows: cliInstallSteps({ python: ['py', '-3'] }, 'C:\\v', 'C:\\v\\Scripts\\python.exe', '0.87.1'),
+			candidates: [pythonCandidates(false), pythonCandidates(true)],
+			paths: [venvCliPath(false), venvCliPath(true), venvPythonPath(true)],
 		}, {
 			uv: [['uv', 'venv', '--quiet', '/v'], ['uv', 'pip', 'install', '--quiet', '--python', '/v/bin/python', 'action-platform==0.87.1']],
 			python: [['python3', '-m', 'venv', '/v'], ['/v/bin/python', '-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', 'action-platform==0.87.1']],
 			none: undefined,
-			paths: [['bin', 'action-platform'], ['Scripts', 'action-platform.exe']],
+			windows: [['py', '-3', '-m', 'venv', 'C:\\v'], ['C:\\v\\Scripts\\python.exe', '-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', 'action-platform==0.87.1']],
+			candidates: [[['python3']], [['python'], ['py', '-3']]],
+			paths: [['bin', 'action-platform'], ['Scripts', 'action-platform.exe'], ['Scripts', 'python.exe']],
 		});
 	});
 
