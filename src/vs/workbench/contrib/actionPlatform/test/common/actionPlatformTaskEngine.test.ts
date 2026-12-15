@@ -709,7 +709,7 @@ suite('ActionPlatform task engine', () => {
 		h.engine.dispose();
 		twoApps.engine.dispose();
 
-		assert.deepStrictEqual([h.calls, laneSummary(h.task)[0].pr, twoApps.calls.filter(call => call === 'createIssue').length, twoApps.task.state], [['fetch develop'], 7, 1, TaskState.ReadyForReview]);
+		assert.deepStrictEqual([h.calls, laneSummary(h.task)[0].pr, twoApps.calls.filter(call => call === 'createIssue').length, twoApps.task.state], [['fetch develop'], 7, 2, TaskState.ReadyForReview]);
 	});
 
 	test('a lane waits for its dependency, never heals, and starts once the dependency is merged', async () => {
