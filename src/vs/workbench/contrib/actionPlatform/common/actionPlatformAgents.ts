@@ -68,6 +68,7 @@ export interface IAgentLaunchOptions {
 	readonly mcpConfigPath?: string;
 	readonly pluginDir?: string;
 	readonly mcpServer?: IMcpServer;
+	readonly mcpProfile?: string;
 }
 
 export interface IAgentLaunch {
@@ -390,14 +391,14 @@ export function evaluatePolicy(call: IToolCall, worktree: string, policy: Permis
 }
 
 export function claudeAllowedTools(policy: PermissionPolicy, testCommand: readonly string[] | undefined): string[] {
-	const tools = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git ls-remote:*)', 'Bash(git rev-parse:*)', 'Bash(git remote:*)'];
+	const tools = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git ls-remote:*)', 'Bash(git rev-parse:*)', 'Bash(git remote:*)', 'Skill'];
 
 	if (testCommand?.length) {
 		tools.push(`Bash(${testCommand.join(' ')}:*)`);
 	}
 
 	if (policy === 'recommended') {
-		tools.push('Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(wc:*)', 'Bash(rg:*)', 'Bash(grep:*)', 'Bash(find:*)', 'Bash(npm test:*)', 'Bash(npm run test:*)', 'Bash(pnpm test:*)', 'Bash(pnpm run test:*)', 'Bash(yarn test:*)', 'Bash(pytest:*)', 'Bash(go test:*)', 'Bash(cargo test:*)', 'Bash(make test:*)');
+		tools.push('Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(wc:*)', 'Bash(rg:*)', 'Bash(grep:*)', 'Bash(find:*)', 'Bash(npm test:*)', 'Bash(npm run test:*)', 'Bash(pnpm test:*)', 'Bash(pnpm run test:*)', 'Bash(yarn test:*)', 'Bash(pytest:*)', 'Bash(go test:*)', 'Bash(cargo test:*)', 'Bash(make test:*)', 'Bash(cut:*)', 'Bash(sort:*)', 'Bash(uniq:*)', 'Bash(pwd:*)', 'Bash(diff:*)', 'Bash(which:*)');
 	}
 
 	return tools;

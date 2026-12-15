@@ -131,6 +131,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 		this._register(this.engine.onDidChangeLane(() => this.startReadyDependents()));
 		this.limiter = new Limiter(detection.defaults().maxParallel);
 		this._register(detection.onDidChange(() => this.limiter = new Limiter(detection.defaults().maxParallel)));
+		this._register(this.workspaces.onDidChange(() => this.cliProfilePromise = undefined));
 		this._register(runtime.onDidEvent(({ runId, event }) => this.onAgentEvent(runId, event)));
 		this._register(new IntervalTimer()).cancelAndSet(() => this.syncMergedPullRequests(), 60_000);
 		this._register(runtime.onDidRequestPermission(({ runId, call, reason }) => this.onPermission(runId, call, reason)));
@@ -596,6 +597,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				resumeSessionId: this.runtime.provider(request.lane.provider).supportsResume ? request.resumeSessionId : undefined,
 				allowOnce: request.allowOnce,
 				pluginDir: this.detection.current?.claudePlugin?.installPath,
+				mcpProfile: await this.cliProfile(request.repo).catch(() => undefined),
 			},
 			excludeFile: joinPath(URI.file(request.repo), '.git', 'info', 'exclude'),
 			timeoutMinutes: defaults.timeoutMinutes,
