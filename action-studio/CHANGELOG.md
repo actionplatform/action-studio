@@ -4,6 +4,15 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.9]
+
+### Added
+- Tasks are translated to English before the issues are created; the initiative name is optional and derived from the task.
+
+### Fixed
+- A task over several apps creates one issue per app, in each app's own repository.
+- Agent runs no longer fail with "Invalid MCP configuration" when the Action Platform CLI is unavailable.
+
 ## [1.150.0-action.8]
 
 ### Added
