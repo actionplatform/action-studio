@@ -193,6 +193,10 @@ export function asString(value: unknown): string {
 	return value === undefined || value === null ? '' : JSON.stringify(value);
 }
 
+/**
+ * Sums the usage of one agent process. A message counts once however many events carry it, and the cost
+ * is the highest total reported, since Claude reports the cumulative cost of the process on every result.
+ */
 export function aggregateUsage(events: readonly AgentEvent[]): IAgentUsage {
 	const byMessage = new Map<string, IAgentUsage>();
 	let inputTokens = 0;
@@ -229,7 +233,7 @@ export function aggregateUsage(events: readonly AgentEvent[]): IAgentUsage {
 		requests += usage.requests ?? 0;
 
 		if (usage.costEstimate !== undefined) {
-			costEstimate = (costEstimate ?? 0) + usage.costEstimate;
+			costEstimate = Math.max(costEstimate ?? 0, usage.costEstimate);
 		}
 	}
 
