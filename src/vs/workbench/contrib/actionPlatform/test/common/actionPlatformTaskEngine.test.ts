@@ -25,6 +25,7 @@ interface IScenario {
 	readonly agentText?: string;
 	readonly commits?: string[];
 	readonly cancelOnAgent?: CancellationTokenSource;
+	readonly cancelOnTests?: CancellationTokenSource;
 	readonly autoReview?: boolean;
 	readonly reviews?: string[];
 	readonly quality?: { readonly commands: string[][]; readonly codes: number[] };
@@ -173,6 +174,8 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 
 				const code = tests.length > 1 ? tests.shift()! : tests[0];
 
+				scenario.cancelOnTests?.cancel();
+
 				calls.push(`tests ${code}`);
 
 				return { code, output: code ? scenario.testOutput ?? 'FAIL' : 'ok' };
@@ -308,7 +311,7 @@ suite('ActionPlatform task engine', () => {
 		h.engine.dispose();
 
 		assert.deepStrictEqual({ saved: [...saved.keys()].sort(), skipped, changed: { calls: h.calls, status: h.task.apps[0].status } }, {
-			saved: [LaneStage.Quality, LaneStage.Tests].sort(),
+			saved: [LaneStage.Tests],
 			skipped: { calls: ['push api feature/12-add-a-health-endpoint pr=false'], skipped: [LaneStage.Tests, LaneStage.Quality] },
 			changed: { calls: ['tests 0', 'push api feature/12-add-a-health-endpoint pr=false'], status: 'done' },
 		});
@@ -334,7 +337,7 @@ suite('ActionPlatform task engine', () => {
 
 		assert.deepStrictEqual({ agent: h.calls.filter(call => call.startsWith('agent')).length, loaded: [...new Set(loaded)].sort(), skipped: (h.task.apps[0].stages ?? []).filter(record => record.input === CHECKPOINT_SKIPPED).length }, {
 			agent: 1,
-			loaded: [LaneStage.Quality, LaneStage.Tests].sort(),
+			loaded: [LaneStage.Tests],
 			skipped: 0,
 		});
 	});
@@ -370,6 +373,47 @@ suite('ActionPlatform task engine', () => {
 		assert.deepStrictEqual([clean, failing].map(h => [laneSummary(h.task)[0].status, laneSummary(h.task)[0].attempt, h.calls.filter(call => call.startsWith('quality')), h.calls.filter(call => call.startsWith('agent')).length]), [
 			['done', 0, ['quality pnpm run lint 0'], 1],
 			['done', 1, ['quality pnpm run lint 1', 'quality pnpm run lint 0'], 2],
+		]);
+	});
+
+	test('tests and quality checks run together and their failures feed one combined fix', async () => {
+		const lint = { commands: [['pnpm', 'run', 'lint']] };
+		const pass = harness(makeTask(), { quality: { ...lint, codes: [0] } });
+		const testsFail = harness(makeTask(), { tests: [1, 0], quality: { ...lint, codes: [0] } });
+		const bothFail = harness(makeTask(), { tests: [1, 0], quality: { ...lint, codes: [1, 0] } });
+		const runs = [pass, testsFail, bothFail];
+
+		for (const h of runs) {
+			await h.engine.runLane('T-1', 'api', CancellationToken.None);
+			h.engine.dispose();
+		}
+
+		assert.deepStrictEqual(runs.map(h => ({
+			status: h.task.apps[0].status,
+			attempt: h.task.apps[0].attempt,
+			checks: h.calls.filter(call => call.startsWith('tests') || call.startsWith('quality')),
+			fixes: h.prompts.slice(1).map(prompt => [prompt.includes('The tests failed'), prompt.includes('The quality check'), prompt.startsWith('Both the tests and the quality checks failed')]),
+			stages: (h.task.apps[0].stages ?? []).filter(record => record.stage === LaneStage.Tests || record.stage === LaneStage.Quality).map(record => `${record.stage}:${record.status}`),
+		})), [
+			{ status: 'done', attempt: 0, checks: ['tests 0', 'quality pnpm run lint 0'], fixes: [], stages: ['tests:done', 'quality:done'] },
+			{ status: 'done', attempt: 1, checks: ['tests 1', 'quality pnpm run lint 0', 'tests 0', 'quality pnpm run lint 0'], fixes: [[true, false, false]], stages: ['tests:failed', 'quality:done', 'tests:done', 'tests:done', 'quality:done'] },
+			{ status: 'done', attempt: 1, checks: ['tests 1', 'quality pnpm run lint 1', 'tests 0', 'quality pnpm run lint 0'], fixes: [[true, true, true]], stages: ['tests:failed', 'quality:failed', 'tests:done', 'tests:done', 'quality:done'] },
+		]);
+	});
+
+	test('a quality command that rewrites files runs after the tests, and cancellation stops both checks', async () => {
+		const serial = harness(makeTask(), { quality: { commands: [['pnpm', 'run', 'format'], ['pnpm', 'run', 'lint']], codes: [0] } });
+		const source = new CancellationTokenSource();
+		const cancelled = harness(makeTask(), { cancelOnTests: source, quality: { commands: [['pnpm', 'run', 'lint']], codes: [1] } });
+
+		await serial.engine.runLane('T-1', 'api', CancellationToken.None);
+		await cancelled.engine.runLane('T-1', 'api', source.token);
+		[serial, cancelled].forEach(h => h.engine.dispose());
+		source.dispose();
+
+		assert.deepStrictEqual([serial, cancelled].map(h => ({ status: h.task.apps[0].status, reason: h.task.apps[0].blockedReason, checks: h.calls.filter(call => call.startsWith('tests') || call.startsWith('quality')), agents: h.calls.filter(call => call.startsWith('agent')).length })), [
+			{ status: 'done', reason: undefined, checks: ['tests 0', 'quality pnpm run format 0', 'quality pnpm run lint 0'], agents: 1 },
+			{ status: 'stopped', reason: 'Stopped', checks: ['tests 0'], agents: 1 },
 		]);
 	});
 

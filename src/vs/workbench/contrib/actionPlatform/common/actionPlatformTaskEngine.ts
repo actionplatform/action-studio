@@ -355,7 +355,20 @@ export function ciSkipReason(configured: boolean | undefined, sawRun: boolean, e
 }
 const BUDGET_WARN_RATIO = 0.8;
 const MEMORY_MAX_FACTS = 20;
-const CHECKPOINT_STAGES: ReadonlyMap<LaneStage, LaneStage> = new Map([[LaneStage.Tests, LaneStage.Quality], [LaneStage.Quality, LaneStage.Commit]]);
+const CHECKPOINT_STAGES: ReadonlyMap<LaneStage, LaneStage> = new Map([[LaneStage.Tests, LaneStage.Commit], [LaneStage.Quality, LaneStage.Commit]]);
+const CHECK_STAGES: ReadonlySet<LaneStage> = new Set([LaneStage.Tests, LaneStage.Quality]);
+const MUTATING_ARGUMENTS: ReadonlySet<string> = new Set(['--fix', '--write', '-w', 'fmt', 'format', 'autofix']);
+
+/**
+ * Whether a quality command may rewrite files, so it must not run alongside the tests.
+ */
+function mutatesFiles(argv: readonly string[]): boolean {
+	if (argv.some(word => /check/.test(word))) {
+		return false;
+	}
+
+	return argv.some(word => MUTATING_ARGUMENTS.has(word) || /^(?:fix|format)(?::|$)/.test(word));
+}
 export const CHECKPOINT_SKIPPED = 'skipped (checkpoint)';
 
 /**
@@ -587,6 +600,11 @@ export class TaskEngine {
 			await this.record(taskId, appId, stage, { status: 'running', input: CHECKPOINT_SKIPPED });
 			await this.record(taskId, appId, stage, { status: 'done', output: restored.output });
 
+			if (stage === LaneStage.Tests) {
+				await this.record(taskId, appId, LaneStage.Quality, { status: 'running', input: CHECKPOINT_SKIPPED });
+				await this.record(taskId, appId, LaneStage.Quality, { status: 'done', output: restored.output });
+			}
+
 			return restored.next as LaneStage;
 		}
 
@@ -598,7 +616,7 @@ export class TaskEngine {
 		await this.rememberStage(taskId, lane, stage);
 
 		if (inputs && next === CHECKPOINT_STAGES.get(stage)) {
-			const output = lane.stages?.[lane.stages.length - 1]?.output ?? '';
+			const output = [...lane.stages ?? []].reverse().find(record => record.stage === stage)?.output ?? '';
 
 			await this.ports.checkpoints?.save(createCheckpoint(taskId, stage, inputs, { next, output }, Date.now())).catch(() => undefined);
 		}
@@ -627,7 +645,7 @@ export class TaskEngine {
 			}
 
 			const command = stage === LaneStage.Tests ? (await this.ports.tests.command(lane.worktreePath))?.join(' ') ?? '' : '';
-			const quality = stage === LaneStage.Quality && this.ports.defaults().qualityChecks ? (await this.ports.tests.qualityCommands(lane.worktreePath)).map(entry => entry.join(' ')).join('\n') : '';
+			const quality = this.ports.defaults().qualityChecks ? (await this.ports.tests.qualityCommands(lane.worktreePath)).map(entry => entry.join(' ')).join('\n') : '';
 
 			return { stage, branch: lane.branch, worktree: lane.worktreePath, base, head, command, quality };
 		} catch {
@@ -644,7 +662,7 @@ export class TaskEngine {
 			case LaneStage.Agent:
 				return this.agentStage(taskId, appId, undefined, token).then(() => LaneStage.Tests);
 			case LaneStage.Tests:
-				return this.testsStage(taskId, appId, token);
+				return this.checksStage(taskId, appId, token);
 			case LaneStage.Quality:
 				return this.qualityStage(taskId, appId, token);
 			case LaneStage.Commit:
@@ -741,14 +759,32 @@ export class TaskEngine {
 			const last = stages[stages.length - 1];
 			const now = Date.now();
 
-			if (last && last.stage === stage && last.status === 'running') {
-				stages[stages.length - 1] = { ...last, ...change, finishedAt: change.status === 'running' ? undefined : now };
+			const index = last && last.stage === stage && last.status === 'running' ? stages.length - 1 : CHECK_STAGES.has(stage) && change.status !== 'running' ? this.concurrentRecord(stages, stage) : -1;
+
+			if (index >= 0) {
+				stages[index] = { ...stages[index], ...change, finishedAt: change.status === 'running' ? undefined : now };
 			} else {
 				stages.push({ stage, status: 'running', startedAt: now, ...change });
 			}
 
 			return { ...lane, stages: stages.slice(-100) };
 		});
+	}
+
+	private concurrentRecord(stages: readonly IStageRecord[], stage: LaneStage): number {
+		for (let index = stages.length - 1; index >= 0; index--) {
+			const record = stages[index];
+
+			if (!CHECK_STAGES.has(record.stage)) {
+				return -1;
+			}
+
+			if (record.stage === stage && record.status === 'running') {
+				return index;
+			}
+		}
+
+		return -1;
 	}
 
 	private async issueStage(taskId: string): Promise<void> {
@@ -1053,29 +1089,92 @@ export class TaskEngine {
 		return LaneStage.Tests;
 	}
 
-	private async testsStage(taskId: string, appId: string, token: CancellationToken): Promise<LaneStage> {
+	private async checksStage(taskId: string, appId: string, token: CancellationToken): Promise<LaneStage> {
 		const worktree = this.lane(taskId, appId).worktreePath!;
 		const command = await this.ports.tests.command(worktree);
+		const commands = this.ports.defaults().qualityChecks ? await this.ports.tests.qualityCommands(worktree) : [];
+		let failures: (string | undefined)[];
 
+		if (commands.some(mutatesFiles)) {
+			failures = [await this.runTests(taskId, appId, worktree, command, token)];
+			failures.push(await this.runQuality(taskId, appId, worktree, commands, token));
+		} else {
+			failures = await Promise.all([this.runTests(taskId, appId, worktree, command, token), this.runQuality(taskId, appId, worktree, commands, token)]);
+		}
+
+		if (token.isCancellationRequested) {
+			throw new TaskEngineError('user', 'Stopped');
+		}
+
+		const reported = failures.filter((failure): failure is string => !!failure);
+
+		if (!reported.length) {
+			return LaneStage.Commit;
+		}
+
+		const prompt = reported.length > 1 ? `Both the tests and the quality checks failed. Fix all of these failures in a single pass, then run the tests and the quality checks again and commit.\n\n${reported.join('\n\n---\n\n')}` : reported[0];
+
+		return this.retryOrBlock(taskId, appId, 'tests', prompt, token);
+	}
+
+	private async runTests(taskId: string, appId: string, worktree: string, command: readonly string[] | undefined, token: CancellationToken): Promise<string | undefined> {
 		if (!command) {
 			await this.record(taskId, appId, LaneStage.Tests, { output: 'No test command found; tests are left to CI.' });
 
-			return LaneStage.Quality;
+			return undefined;
+		}
+
+		if (token.isCancellationRequested) {
+			return undefined;
 		}
 
 		const result = await this.ports.tests.run(worktree, command);
 		const output = result.output.split('\n').slice(-200).join('\n');
-		const feedback = optimizeOutput(result.output).text;
 
 		await this.record(taskId, appId, LaneStage.Tests, { input: command.join(' '), output });
 
-		if (result.code === 0) {
-			return LaneStage.Quality;
+		if (result.code === 0 || token.isCancellationRequested) {
+			return undefined;
 		}
 
 		await this.record(taskId, appId, LaneStage.Tests, { status: 'failed', error: { kind: 'tests', message: `${command.join(' ')} exited with ${result.code}` } });
 
-		return this.retryOrBlock(taskId, appId, 'tests', `The tests failed (\`${command.join(' ')}\`). Find the cause and fix it, do not stop at a report. Run the failing test alone first: if it passes alone and only times out in the full run, make it reliable (fix the slow or leaking code, or give that test a longer timeout) instead of skipping it. Never delete or skip a test to make it pass. Run the full tests again and commit.\n\n\`\`\`\n${feedback}\n\`\`\``, token);
+		return `The tests failed (\`${command.join(' ')}\`). Find the cause and fix it, do not stop at a report. Run the failing test alone first: if it passes alone and only times out in the full run, make it reliable (fix the slow or leaking code, or give that test a longer timeout) instead of skipping it. Never delete or skip a test to make it pass. Run the full tests again and commit.\n\n\`\`\`\n${optimizeOutput(result.output).text}\n\`\`\``;
+	}
+
+	private async runQuality(taskId: string, appId: string, worktree: string, commands: readonly (readonly string[])[], token: CancellationToken): Promise<string | undefined> {
+		await this.record(taskId, appId, LaneStage.Quality, { status: 'running' });
+
+		if (!commands.length) {
+			await this.record(taskId, appId, LaneStage.Quality, { status: 'done', output: 'No quality checks found for this app.' });
+
+			return undefined;
+		}
+
+		const report: string[] = [];
+
+		for (const command of commands) {
+			if (token.isCancellationRequested) {
+				await this.record(taskId, appId, LaneStage.Quality, { status: 'failed', error: { kind: 'user', message: 'Stopped' } });
+
+				return undefined;
+			}
+
+			const result = await this.ports.tests.run(worktree, command);
+			report.push(`$ ${command.join(' ')} -> ${result.code === 0 ? 'ok' : `exit ${result.code}`}`);
+
+			await this.record(taskId, appId, LaneStage.Quality, { input: commands.map(entry => entry.join(' ')).join('\n'), output: report.join('\n') });
+
+			if (result.code !== 0) {
+				await this.record(taskId, appId, LaneStage.Quality, { status: 'failed', error: { kind: 'tests', message: `${command.join(' ')} exited with ${result.code}` } });
+
+				return `The quality check \`${command.join(' ')}\` failed. Fix every reported problem, run the check again and commit.\n\n\`\`\`\n${optimizeOutput(result.output).text}\n\`\`\``;
+			}
+		}
+
+		await this.record(taskId, appId, LaneStage.Quality, { status: 'done' });
+
+		return undefined;
 	}
 
 	private async qualityStage(taskId: string, appId: string, token: CancellationToken): Promise<LaneStage> {
