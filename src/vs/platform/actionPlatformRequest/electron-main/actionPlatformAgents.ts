@@ -29,6 +29,12 @@ import {
 	parseCliVersion,
 	sanitizeExtraEnv,
 } from '../common/actionPlatformAgentProcess.js';
+import {
+	CLAUDE_PLUGIN_INSTALL_TIMEOUT,
+	claudePluginInstallSteps,
+	IClaudePluginDetection,
+	parseClaudePlugin,
+} from '../common/actionPlatformClaudePlugin.js';
 import { isAbsoluteFolder } from '../common/actionPlatformGit.js';
 import { gitVersion } from './actionPlatformGit.js';
 
@@ -138,14 +144,63 @@ export async function cliVersion(path: string): Promise<string | undefined> {
 	return parseCliVersion(result.output);
 }
 
+function claudePluginsDir(): string {
+	return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'plugins');
+}
+
+async function readOptional(file: string): Promise<string | undefined> {
+	try {
+		return await fs.readFile(file, 'utf8');
+	} catch {
+		return undefined;
+	}
+}
+
+export async function detectClaudePlugin(): Promise<IClaudePluginDetection> {
+	const dir = claudePluginsDir();
+	const [installed, marketplaces] = await Promise.all([readOptional(join(dir, 'installed_plugins.json')), readOptional(join(dir, 'known_marketplaces.json'))]);
+	const detection = parseClaudePlugin(installed, marketplaces);
+
+	if (detection.installPath) {
+		try {
+			await fs.access(detection.installPath);
+		} catch {
+			return { installed: false, marketplace: detection.marketplace };
+		}
+	}
+
+	return detection;
+}
+
+export async function installClaudePlugin(): Promise<IClaudePluginDetection> {
+	const claude = await which('claude');
+
+	if (!claude) {
+		throw new Error('claude CLI not found');
+	}
+
+	const env = await childEnv();
+
+	for (const args of claudePluginInstallSteps(await detectClaudePlugin())) {
+		const result = await run(claude, args, undefined, env, CLAUDE_PLUGIN_INSTALL_TIMEOUT);
+
+		if (result.code !== 0) {
+			throw new Error(result.timedOut ? `claude ${args[0]} timed out` : result.output.trim().slice(-500) || `claude ${args[0]} exited with ${result.code}`);
+		}
+	}
+
+	return detectClaudePlugin();
+}
+
 export async function detectTools(cli: ICliLocator): Promise<IToolDetection> {
-	const [clis, git, actionPlatform] = await Promise.all([
+	const [clis, git, actionPlatform, claudePlugin] = await Promise.all([
 		Promise.all(AGENT_CLIS.map(id => detectCli(id).catch(err => ({ id, installed: false, error: String(err) })))),
 		gitVersion(),
 		cli.executable().then(async path => path ? await cliVersion(path) ?? 'unknown' : undefined),
+		detectClaudePlugin(),
 	]);
 
-	return { clis, git, actionPlatform };
+	return { clis, git, actionPlatform, claudePlugin };
 }
 
 export async function runCommand(request: ICommandRunRequest, cli: ICliLocator): Promise<ICommandRunResult> {

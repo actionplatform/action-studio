@@ -66,6 +66,7 @@ export interface IAgentLaunchOptions {
 	readonly resumeSessionId?: string;
 	readonly allowOnce?: readonly string[];
 	readonly mcpConfigPath?: string;
+	readonly pluginDir?: string;
 }
 
 export interface IAgentLaunch {

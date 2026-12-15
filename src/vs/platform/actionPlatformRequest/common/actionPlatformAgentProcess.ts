@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IClaudePluginDetection } from './actionPlatformClaudePlugin.js';
+
 export const AGENT_CLIS = ['claude', 'codex', 'gemini', 'copilot'] as const;
 
 export type AgentCliId = typeof AGENT_CLIS[number];
@@ -23,6 +25,7 @@ export interface IToolDetection {
 	readonly clis: readonly ICliDetection[];
 	readonly git?: string;
 	readonly actionPlatform?: string;
+	readonly claudePlugin?: IClaudePluginDetection;
 }
 
 export interface IAgentSpawnRequest {
