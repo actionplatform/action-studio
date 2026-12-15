@@ -153,6 +153,16 @@ suite('ActionPlatform agents', () => {
 		assert.ok(!JSON.stringify(agentProvider('claude').configureMcp(DEFAULT_MCP_SERVER)).match(/token|secret/i));
 	});
 
+	test('Codex wires the MCP server from the resolved CLI path', () => {
+		const base = { worktree: WT, prompt: 'Brief', policy: 'recommended' as const };
+		const mcp = (mcpServer?: { name: string; command: string; args: readonly string[] }) => agentProvider('codex').buildLaunch({ ...base, mcpServer }).args.filter(arg => arg.startsWith('mcp_servers.'));
+
+		assert.deepStrictEqual([mcp(), mcp({ ...DEFAULT_MCP_SERVER, command: '/pinned/bin/action-platform' })], [
+			['mcp_servers.action-platform.command="action-platform"', 'mcp_servers.action-platform.args=["mcp","--remote"]'],
+			['mcp_servers.action-platform.command="/pinned/bin/action-platform"', 'mcp_servers.action-platform.args=["mcp","--remote"]'],
+		]);
+	});
+
 	test('Claude loads the platform plugin only when its directory is known', () => {
 		const base = { worktree: WT, prompt: 'Brief', policy: 'recommended' as const };
 		const flag = (pluginDir?: string) => {
