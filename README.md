@@ -113,7 +113,7 @@ Token accounting is provider neutral: uncached input, output, cache read and wri
 
 ## Install
 
-Download the latest build for your platform from the [project site](https://actionplatform.github.io/action-studio/) or from [Releases](https://github.com/actionplatform/action-studio/releases). Builds exist for macOS (Apple silicon and Intel), Windows (x64 and Arm64) and Linux (x64 and Arm64). Every file has a `.sha256` checksum.
+Download the latest build for your platform from the [project site](https://actionplatform.github.io/action-studio/) or from [Releases](https://github.com/actionplatform/action-studio/releases). Builds exist for macOS (Apple silicon and Intel), Windows (x64 and Arm64) and Linux (x64 and Arm64). Every file has a `.sha256` checksum. On Windows, run the `-setup.exe` installer (per-user, no admin needed) or unzip the `.zip`.
 
 Current builds are not code signed. On macOS, right-click Action Studio in Applications and choose Open, or remove the quarantine flag:
 

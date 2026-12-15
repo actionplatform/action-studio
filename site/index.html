@@ -64,9 +64,9 @@ function fallback(){sub.textContent='Pick a build from the releases page.';ver.t
 fetch('https://api.github.com/repos/actionplatform/action-studio/releases?per_page=5').then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(list){
 var rel=list.filter(function(x){return !x.draft;})[0];if(!rel)throw 0;
 ver.textContent=rel.tag_name+(rel.prerelease?' · pre-release':'');sub.textContent='Latest build. Every file has a SHA-256 checksum.';
-var by={};rel.assets.forEach(function(a){var m=/^action-studio-.+?-(darwin|linux|win32)-(x64|arm64)\.(tar\.gz|zip)(\.sha256)?$/.exec(a.name);if(!m)return;var k=m[1]+'-'+m[2];by[k]=by[k]||{};if(m[4])by[k].sum=a;else by[k].file=a;});
+var by={};rel.assets.forEach(function(a){var m=/^action-studio-.+?-(darwin|linux|win32)-(x64|arm64)(-setup)?\.(tar\.gz|zip|exe)(\.sha256)?$/.exec(a.name);if(!m)return;var k=m[1]+'-'+m[2];by[k]=by[k]||{};var t=m[3]?'setup':'file';if(m[5])by[k][t+'sum']=a;else by[k][t]=a;});
 rows.innerHTML='';
-ORDER.forEach(function(k){var e=by[k];if(!e||!e.file)return;var d=document.createElement('div');d.className='row';
+ORDER.forEach(function(k){var e=by[k];if(!e)return;if(e.setup){e={file:e.setup,sum:e.setupsum};}if(!e.file)return;var d=document.createElement('div');d.className='row';
 d.innerHTML='<span class="os"></span><span class="fn"></span><a class="get">Download</a><a class="sum">sha256</a>';
 d.children[0].textContent=LABEL[k];d.children[1].textContent=e.file.name;d.children[2].href=e.file.browser_download_url;
 if(e.sum)d.children[3].href=e.sum.browser_download_url;else d.children[3].remove();rows.appendChild(d);});
