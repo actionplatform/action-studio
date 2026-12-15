@@ -132,7 +132,7 @@ export function initiativeBriefingSection(initiative: IInitiative, siblingTasks:
 export function slugifyBranchPrefix(text: string): string {
 	return text
 		.split('/')
-		.map(segment => segment.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+		.map(segment => segment.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
 		.filter(Boolean)
 		.join('/')
 		.slice(0, 40)
