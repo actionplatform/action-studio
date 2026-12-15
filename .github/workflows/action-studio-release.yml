@@ -144,6 +144,7 @@ jobs:
   release:
     name: Publish GitHub release
     needs: build
+    if: ${{ always() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
