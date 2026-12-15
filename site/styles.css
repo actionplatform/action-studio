@@ -83,3 +83,11 @@ footer a{text-decoration:none;color:var(--secondary)}footer a:hover{color:var(--
 @media(max-width:960px){.gallery{grid-template-columns:1fr}}
 .hero{grid-template-columns:1fr;gap:48px;padding:64px 0 56px}.hero h1{max-width:20ch}.hero .lead{max-width:62ch}
 .hero-shot img{box-shadow:0 30px 90px rgba(0,0,0,.65)}
+img{max-width:100%;height:auto}
+.container>*,.hero>*,.gallery>*,.grid>*,.steps>*{min-width:0}
+.hero,.gallery{grid-template-columns:minmax(0,1fr)}
+.gallery .shot:first-child{grid-column:1/-1}
+@media(min-width:961px){.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:960px){.hero{padding:40px 0 40px;gap:32px}.lead{font-size:16px}.dl .head{flex-wrap:wrap}.callout code{word-break:break-all}pre{font-size:12px}}
+@media(max-width:560px){.container{padding:0 16px}header.top .container{gap:12px}nav{gap:14px;font-size:13px}.cta .btn{flex:1;justify-content:center}.strip ul{grid-template-columns:1fr}.strip li{border-left:0;padding-left:0}h1{font-size:34px}}
+html,body{overflow-x:hidden}
