@@ -271,6 +271,34 @@ export interface IEnginePorts {
 	routeCandidates?(): readonly IRouteCandidate[];
 	event?(taskId: string, appId: string, kind: string, text: string): void;
 	initiative?(task: ITask): { readonly initiative: IInitiative; readonly tasks: readonly ITask[] } | undefined;
+	translate?(cwd: string, title: string, description: string): Promise<{ readonly title: string; readonly description: string } | undefined>;
+}
+
+export function translationPrompt(title: string, description: string): string {
+	return [
+		'Translate the task below into English for a GitHub issue.',
+		'Keep code, identifiers, paths, URLs, app names and Markdown exactly as they are. If the text is already English, return it unchanged.',
+		'Reply with JSON only, no code fence and no commentary: {"title": "...", "description": "..."}',
+		'',
+		JSON.stringify({ title, description }),
+	].join('\n');
+}
+
+export function parseTranslation(output: string): { readonly title: string; readonly description: string } | undefined {
+	const start = output.indexOf('{');
+	const end = output.lastIndexOf('}');
+
+	if (start < 0 || end <= start) {
+		return undefined;
+	}
+
+	try {
+		const value = JSON.parse(output.slice(start, end + 1)) as { title?: unknown; description?: unknown };
+
+		return typeof value.title === 'string' && value.title.trim() && typeof value.description === 'string' ? { title: value.title.trim(), description: value.description.trim() } : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 export interface ILaneChange {
@@ -392,6 +420,7 @@ export class TaskEngine {
 	readonly onDidChangeLane: Event<ILaneChange> = this._onDidChangeLane.event;
 
 	private readonly issueLocks = new Map<string, Promise<void>>();
+	private readonly translations = new Map<string, Promise<void>>();
 	private readonly bases = new Map<string, string>();
 	private readonly memoryWrites = new Map<string, Promise<void>>();
 
@@ -656,7 +685,7 @@ export class TaskEngine {
 	private stage(taskId: string, appId: string, stage: LaneStage, token: CancellationToken): Promise<LaneStage> {
 		switch (stage) {
 			case LaneStage.Issue:
-				return this.issueStage(taskId).then(() => LaneStage.Worktree);
+				return this.issueStage(taskId, appId).then(() => LaneStage.Worktree);
 			case LaneStage.Worktree:
 				return this.worktreeStage(taskId, appId).then(() => LaneStage.Agent);
 			case LaneStage.Agent:
@@ -787,8 +816,9 @@ export class TaskEngine {
 		return -1;
 	}
 
-	private async issueStage(taskId: string): Promise<void> {
-		const pending = this.issueLocks.get(taskId);
+	private async issueStage(taskId: string, appId: string): Promise<void> {
+		const key = `${taskId}:${appId}`;
+		const pending = this.issueLocks.get(key);
 
 		if (pending) {
 			return pending;
@@ -796,25 +826,48 @@ export class TaskEngine {
 
 		const work = (async () => {
 			const task = this.task(taskId);
+			const lane = this.lane(taskId, appId);
 
-			if (task.issue || task.createIssue === false) {
+			if (lane.issue || task.createIssue === false) {
 				return;
 			}
 
-			const first = task.apps[0];
-			const body = `${task.description}\n\nApps: ${task.apps.map(app => app.appName).join(', ')}\n\nCreated by Action Studio (${task.id}).`;
-			const issue = await this.platformCall(() => this.ports.platform.createIssue(task, first.appId, { title: task.title, body, labels: ['action-studio'] }));
+			await this.translateTask(taskId, lane);
 
-			await this.ports.store.update(taskId, current => ({ ...current, issue }));
+			const current = this.task(taskId);
+			const body = `${current.description}\n\nApps: ${current.apps.map(app => app.appName).join(', ')}\n\nCreated by Action Studio (${current.id}).`;
+			const issue = await this.platformCall(() => this.ports.platform.createIssue(current, appId, { title: current.title, body, labels: ['action-studio'] }));
+
+			await this.ports.store.update(taskId, latest => ({
+				...latest,
+				issue: latest.issue ?? issue,
+				apps: latest.apps.map(candidate => candidate.appId === appId ? { ...candidate, issue } : candidate),
+			}));
 		})();
 
-		this.issueLocks.set(taskId, work);
+		this.issueLocks.set(key, work);
 
 		try {
 			await work;
 		} finally {
-			this.issueLocks.delete(taskId);
+			this.issueLocks.delete(key);
 		}
+	}
+
+	private translateTask(taskId: string, lane: ITaskApp): Promise<void> {
+		const pending = this.translations.get(taskId) ?? (async () => {
+			const task = this.task(taskId);
+			const repo = this.ports.app(task, lane)?.repo;
+			const translated = repo ? await this.ports.translate?.(repo, task.title, task.description).catch(() => undefined) : undefined;
+
+			if (translated && (translated.title !== task.title || translated.description !== task.description)) {
+				await this.ports.store.update(taskId, current => ({ ...current, title: translated.title, description: translated.description }));
+			}
+		})();
+
+		this.translations.set(taskId, pending);
+
+		return pending;
 	}
 
 	private async worktreeStage(taskId: string, appId: string): Promise<void> {
@@ -823,13 +876,15 @@ export class TaskEngine {
 		const app = this.app(taskId, appId);
 		const defaults = this.ports.defaults();
 
-		if (!task.issue && task.createIssue !== false) {
+		const issue = lane.issue ?? task.issue;
+
+		if (!issue && task.createIssue !== false) {
 			throw new TaskEngineError('platform', 'The issue was not created');
 		}
 
 		const folder = defaults.worktreeFolder.replace(/^[\\/]+|[\\/]+$/g, '');
-		const branch = lane.branch ?? (task.issue ? branchName(defaults.branchPattern, task.issue.number, task.title) : branchName(defaults.branchPatternNoIssue, undefined, task.title));
-		const name = task.issue ? `${task.issue.number}-${slugify(task.title)}` : slugify(task.title);
+		const branch = lane.branch ?? (issue ? branchName(defaults.branchPattern, issue.number, task.title) : branchName(defaults.branchPatternNoIssue, undefined, task.title));
+		const name = issue ? `${issue.number}-${slugify(task.title)}` : slugify(task.title);
 		const path = lane.worktreePath ?? `${app.repo.replace(/[\\/]+$/, '')}/${folder}/${name}`;
 		const existing = (await this.gitCall(() => this.ports.git.worktreeList(app.repo))).find(entry => entry.path === path);
 
@@ -904,7 +959,7 @@ export class TaskEngine {
 				this.ports.platform.gitflowRules(task, appId).catch(() => undefined),
 			]);
 			const briefing = buildBriefing(
-				{ title: task.title, description: task.description, issue: task.issue, extraInstruction: lane.extraInstruction },
+				{ title: task.title, description: task.description, issue: lane.issue ?? task.issue, extraInstruction: lane.extraInstruction },
 				{ name: lane.appName, defaultBranch: app.defaultBranch, path: '.', branch: lane.branch, testCommand },
 				notes,
 				rules,
@@ -914,7 +969,8 @@ export class TaskEngine {
 
 			const initiative = this.ports.initiative?.(task);
 			const shared = initiative ? `${briefing.markdown}\n${initiativeBriefingSection(initiative.initiative, initiative.tasks, task.id)}` : briefing.markdown;
-			const markdown = task.issue ? `${shared}\n${preflightSection(task.issue.number)}\n` : shared;
+			const laneIssue = lane.issue ?? task.issue;
+			const markdown = laneIssue ? `${shared}\n${preflightSection(laneIssue.number)}\n` : shared;
 
 			prompt = feedback ? `${markdown}\n# Previous attempt\n\n${feedback}\n` : markdown;
 			lane = await this.setLane(taskId, appId, current => ({ ...current, briefing: markdown }));
@@ -1219,7 +1275,7 @@ export class TaskEngine {
 
 		const app = this.app(taskId, appId);
 		const base = await this.baseOf(app);
-		const prompt = buildReviewPrompt({ base, branch: lane.branch!, pullRequest: lane.pullRequest?.number, issue: this.task(taskId).issue?.number });
+		const prompt = buildReviewPrompt({ base, branch: lane.branch!, pullRequest: lane.pullRequest?.number, issue: (lane.issue ?? this.task(taskId).issue)?.number });
 		const head = (await this.gitCall(() => this.ports.git.log(app.repo, lane.worktreePath!, base)))[0]?.sha;
 
 		await this.record(taskId, appId, LaneStage.AutoReview, { input: prompt });
@@ -1328,13 +1384,16 @@ export class TaskEngine {
 	private async closeIssue(taskId: string, appId: string, cwd: string, version: string): Promise<void> {
 		const task = this.task(taskId);
 
-		if (!task.issue || task.apps.some(other => other.appId !== appId && other.stage !== LaneStage.Merged)) {
+		const lane = task.apps.find(candidate => candidate.appId === appId);
+		const issue = lane?.issue ?? task.issue;
+
+		if (!issue || (!lane?.issue && task.apps.some(other => other.appId !== appId && other.stage !== LaneStage.Merged))) {
 			return;
 		}
 
 		const comment = `Delivered: merged and released to production as ${version}.`;
 
-		await this.ports.cli.run(cwd, ['gh', 'issue', 'close', task.issue.url, '--reason', 'completed', '--comment', comment], 60_000).catch(() => undefined);
+		await this.ports.cli.run(cwd, ['gh', 'issue', 'close', issue.url, '--reason', 'completed', '--comment', comment], 60_000).catch(() => undefined);
 	}
 
 	private async deploymentStarted(taskId: string, appId: string, stage: LaneStage, cwd: string, version: string, scope: string | undefined, token: CancellationToken): Promise<boolean> {
@@ -1494,10 +1553,11 @@ export class TaskEngine {
 			return;
 		}
 
-		const duplicate = task.issue ? (await this.ports.platform.findIssuePullRequests?.(task, appId, task.issue.number).catch(() => []) ?? []).find(candidate => candidate.branch !== lane.branch) : undefined;
+		const prIssue = lane.issue ?? task.issue;
+		const duplicate = prIssue ? (await this.ports.platform.findIssuePullRequests?.(task, appId, prIssue.number).catch(() => []) ?? []).find(candidate => candidate.branch !== lane.branch) : undefined;
 
 		if (duplicate) {
-			throw new TaskEngineError('platform', `Pull request #${duplicate.number} (${duplicate.url}, branch ${duplicate.branch}) is already open for issue #${task.issue!.number}. Do not open another one: close the duplicate or move its work into this branch, then finish.`);
+			throw new TaskEngineError('platform', `Pull request #${duplicate.number} (${duplicate.url}, branch ${duplicate.branch}) is already open for issue #${prIssue!.number}. Do not open another one: close the duplicate or move its work into this branch, then finish.`);
 		}
 
 		const app = this.app(taskId, appId);
@@ -1508,7 +1568,7 @@ export class TaskEngine {
 			throw new TaskEngineError('git', 'The branch bundle is too large to open the pull request. Push it with your git credentials.', true);
 		}
 
-		const body = stripAiAttribution(`${task.description}\n\n${task.issue ? `Closes #${task.issue.number}\n\n` : ''}Prepared by Action Studio (${task.id}).`);
+		const body = stripAiAttribution(`${task.description}\n\n${prIssue ? `Closes #${prIssue.number}\n\n` : ''}Prepared by Action Studio (${task.id}).`);
 		const opened = await this.platformCall(() => this.ports.platform.push(task, appId, { branch: lane.branch!, bundle, pull_request: true, title: stripAiAttribution(task.title), body, draft: true }));
 		const pullRequest = opened ?? await this.ensurePullRequest(taskId, appId);
 

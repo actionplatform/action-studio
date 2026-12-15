@@ -114,6 +114,7 @@ export interface ITaskApp {
 	readonly model?: string;
 	readonly extraInstruction?: string;
 	readonly branch?: string;
+	readonly issue?: { readonly number: number; readonly url: string };
 	readonly worktreePath?: string;
 	readonly stage: LaneStage;
 	readonly status: LaneStatus;
@@ -548,7 +549,7 @@ export interface IReadyToSend {
 export function readyToSend(task: Pick<ITask, 'apps' | 'issue' | 'createIssue'>): IReadyToSend {
 	const count = task.apps.length;
 
-	return { issues: task.issue || task.createIssue === false ? 0 : 1, worktrees: count, branches: count, agents: count };
+	return { issues: task.createIssue === false ? 0 : task.apps.filter(lane => !lane.issue).length, worktrees: count, branches: count, agents: count };
 }
 
 export function laneUsage(task: ITask): { inputTokens: number; outputTokens: number } {

@@ -121,7 +121,7 @@ export class NewTaskInitiativeSelector extends Disposable {
 	private renderNew(store: DisposableStore): void {
 		const input = append(this.host, $<HTMLInputElement>('input.ap-nt-input'));
 
-		input.placeholder = localize('actionPlatform.newTask.initiativeName', "Name of the new initiative");
+		input.placeholder = localize('actionPlatform.newTask.initiativeName', "Name of the new initiative (optional, named from the task when empty)");
 		input.setAttribute('aria-label', input.placeholder);
 		input.value = this.selection.name;
 		store.add(addDisposableListener(input, EventType.INPUT, () => {

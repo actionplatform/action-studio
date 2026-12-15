@@ -758,7 +758,7 @@ export class ActionPlatformNewTaskEditor extends EditorPane {
 			return localize('actionPlatform.newTask.initiativeRequired', "Choose an initiative.");
 		}
 
-		return selection.choice === 'new' && !selection.name.trim() ? localize('actionPlatform.newTask.initiativeNameRequired', "Name the new initiative.") : undefined;
+		return undefined;
 	}
 
 	private async resolveInitiative(form: INewTaskForm, apps: readonly IWorkspaceApp[]): Promise<string | undefined> {
@@ -769,7 +769,7 @@ export class ActionPlatformNewTaskEditor extends EditorPane {
 		}
 
 		if (selection.choice === 'new') {
-			const created = await this.initiatives.create({ name: selection.name, description: '', organizationId: apps[0]?.organization.id ?? '', projectId: apps[0]?.project.id ?? '' });
+			const created = await this.initiatives.create({ name: selection.name.trim() || form.title.trim() || form.description.trim().split('\n')[0].slice(0, 80) || localize('actionPlatform.newTask.initiativeUntitled', "New initiative"), description: '', organizationId: apps[0]?.organization.id ?? '', projectId: apps[0]?.project.id ?? '' });
 
 			form.initiative = newInitiative(created.id);
 
