@@ -122,6 +122,19 @@ suite('ActionPlatform agents', () => {
 		]);
 	});
 
+	test('cost is cumulative per process: several turns report the highest total, not their sum', () => {
+		const claude = parse(agentProvider('claude'), [
+			{ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'a' }], usage: { input_tokens: 2, output_tokens: 21, cache_read_input_tokens: 20420, cache_creation_input_tokens: 56630 } } },
+			{ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', id: 't', name: 'Read', input: {} }], usage: { input_tokens: 2, output_tokens: 21, cache_read_input_tokens: 20420, cache_creation_input_tokens: 56630 } } },
+			{ type: 'result', subtype: 'success', is_error: false, result: 'one', total_cost_usd: 0.4 },
+			{ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'b' }], usage: { input_tokens: 2, output_tokens: 8, cache_read_input_tokens: 77050, cache_creation_input_tokens: 2135 } } },
+			{ type: 'result', subtype: 'success', is_error: false, result: 'two', total_cost_usd: 0.55 },
+			{ type: 'result', subtype: 'success', is_error: false, result: 'three', total_cost_usd: 0.55 },
+		]);
+
+		assert.deepStrictEqual(aggregateUsage(claude), { inputTokens: 4, outputTokens: 29, cacheReadTokens: 97470, cacheCreationTokens: 58765, requests: 2, costEstimate: 0.55 });
+	});
+
 	test('launch building and MCP configuration per provider', () => {
 		const options = { worktree: WT, prompt: 'Brief', model: 'm', policy: 'recommended' as const, testCommand: ['pnpm', 'test'] };
 		const summary = (['claude', 'codex', 'gemini', 'copilot'] as const).map(id => {
