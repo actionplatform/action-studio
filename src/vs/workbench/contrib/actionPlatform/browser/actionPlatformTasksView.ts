@@ -235,6 +235,7 @@ class TasksPane extends ViewPane {
 		this.initiativesService.ready.then(() => this.refresh());
 		this._register(this.workspaces.onDidChange(() => {
 			this.fillAppSelect();
+			this.refresh();
 
 			if (this.tab === 'issues') {
 				this.loadIssues();
@@ -421,7 +422,7 @@ class TasksPane extends ViewPane {
 		all.value = '';
 		all.textContent = localize('actionPlatform.taskList.allApplications', "All applications");
 
-		for (const app of this.workspaces.apps()) {
+		for (const app of this.scopedApps()) {
 			const option = append(select, $('option')) as HTMLOptionElement;
 
 			option.value = app.key;
@@ -543,7 +544,7 @@ class TasksPane extends ViewPane {
 		}
 
 		const now = Date.now();
-		const tasks = filterTaskList(this.tasksService.tasks, this.filter);
+		const tasks = filterTaskList(this.scopedTasks(), this.filter);
 		const order: HTMLElement[] = [];
 		const seenRows = new Set<string>();
 		const seenGroups = new Set<TaskPeriod>();
@@ -617,9 +618,29 @@ class TasksPane extends ViewPane {
 		}
 	}
 
+	private activeOrganizationId(): string | undefined {
+		return this.workspaces.selectedOrganizationId ?? this.workspaces.organizations[0]?.organization.id;
+	}
+
+	private inScope(organizationId: string): boolean {
+		const active = this.activeOrganizationId();
+
+		return !active || !organizationId || organizationId === active;
+	}
+
+	private scopedApps(): IWorkspaceApp[] {
+		const active = this.activeOrganizationId();
+
+		return this.workspaces.apps().filter(app => !active || app.organization.id === active);
+	}
+
+	private scopedTasks(): readonly ITask[] {
+		return this.tasksService.tasks.filter(task => this.inScope(task.organizationId));
+	}
+
 	private fillInitiativeOrder(tasks: readonly ITask[], now: number, order: HTMLElement[], seenRows: Set<string>): void {
 		const filtered = !!this.filter.search || !!this.filter.appKey || this.filter.state !== 'all';
-		const grouped = groupTaskListByInitiative(tasks, this.tasksService.tasks, this.initiativesService.list(), !filtered);
+		const grouped = groupTaskListByInitiative(tasks, this.scopedTasks(), this.initiativesService.list().filter(initiative => this.inScope(initiative.organizationId)), !filtered);
 
 		if (grouped.initiatives.length) {
 			order.push(this.createSectionLabel(localize('actionPlatform.taskList.initiatives', "Initiatives"), grouped.initiatives.length));
@@ -729,7 +750,7 @@ class TasksPane extends ViewPane {
 			return;
 		}
 
-		const hasAny = this.tasksService.tasks.length > 0;
+		const hasAny = this.scopedTasks().length > 0;
 
 		append(empty, $('div')).textContent = hasAny
 			? localize('actionPlatform.taskList.noMatch', "No tasks match these filters.")
@@ -963,7 +984,7 @@ class TasksPane extends ViewPane {
 
 	private async loadIssues(): Promise<void> {
 		const request = ++this.issuesRequest;
-		const apps = this.workspaces.apps();
+		const apps = this.scopedApps();
 
 		this.issuesLoading = true;
 		this.updateFilterChrome();
@@ -1003,7 +1024,7 @@ class TasksPane extends ViewPane {
 			append(host, $('.ap-tl-muted.ap-tl-issues-status')).textContent = localize('actionPlatform.issues.loading', "Loading issues...");
 		}
 
-		const apps = this.workspaces.apps().filter(app => !this.filter.appKey || app.key === this.filter.appKey);
+		const apps = this.scopedApps().filter(app => !this.filter.appKey || app.key === this.filter.appKey);
 
 		if (!apps.length) {
 			append(host, $('.ap-tl-empty')).textContent = localize('actionPlatform.issues.noApps', "No cloned apps. Clone an app to list its open issues.");
