@@ -66,6 +66,8 @@ import './actionPlatformWorktrees.js';
 import './actionPlatformWorktreesWorkbench.js';
 import './actionPlatformAgentChanges.js';
 import './actionPlatformCliStatus.js';
+import './actionPlatformLivePublisher.js';
+import './actionPlatformLiveStatus.js';
 import './actionPlatformTaskDetailView.js';
 import './actionPlatformLocalMode.js';
 import './actionPlatformDirtyGuard.js';
@@ -104,6 +106,24 @@ configurationRegistry.registerConfiguration({
 			scope: ConfigurationScope.APPLICATION,
 			restricted: true,
 			markdownDescription: localize('actionPlatform.tokenScope', "Scopes of the token issued at sign-in, separated by commas or spaces: `read`, `write`, `release`, `admin`. `read` is always included; the organization role still limits what is allowed. Applies on the next sign-in.")
+		},
+		[ActionPlatformSettings.LiveEnabled]: {
+			type: 'boolean',
+			default: false,
+			scope: ConfigurationScope.APPLICATION,
+			markdownDescription: localize('actionPlatform.liveEnabled', "Show the tasks and routines of this machine on the web in Action Platform, in real time. Titles, stages, results, links and cleaned log lines are sent. Prompts, skill bodies, files and environment variables are never sent. Who sees it is set per project in Live, Visibility.")
+		},
+		[ActionPlatformSettings.LiveMachineName]: {
+			type: 'string',
+			default: '',
+			scope: ConfigurationScope.APPLICATION,
+			markdownDescription: localize('actionPlatform.liveMachineName', "Name of this machine on the web in Live. When empty, a name from the operating system is used.")
+		},
+		[ActionPlatformSettings.LiveLogs]: {
+			type: 'boolean',
+			default: true,
+			scope: ConfigurationScope.APPLICATION,
+			markdownDescription: localize('actionPlatform.liveLogs', "Send cleaned log lines of tasks to Live. Turn off to send status only, whatever the project allows.")
 		}
 	}
 });
