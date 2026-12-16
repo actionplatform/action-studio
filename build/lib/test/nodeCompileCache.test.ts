@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, suite, test } from 'node:test';
-import { validateNodeCompileCache } from '../nodeCompileCache.ts';
+import { shouldGenerateNodeCompileCache, validateNodeCompileCache } from '../nodeCompileCache.ts';
 
 const kinds = ['main', 'extension-host', 'shared-process', 'pty-host', 'agent-host'];
 const tag = `v24.22.1-${process.arch}-7034790f`;
@@ -44,5 +44,20 @@ suite('validateNodeCompileCache', () => {
 		await fs.promises.writeFile(path.join(root, 'shared-process', tag, 'unexpected.txt'), '');
 
 		await assert.rejects(validateNodeCompileCache(root, process.arch), /unexpected shared-process cache entries in .*: unexpected\.txt\./);
+	});
+});
+
+suite('shouldGenerateNodeCompileCache', () => {
+	const product = { applicationName: 'action-studio', nameLong: 'Action Studio', nameShort: 'Action Studio' };
+
+	test('a product without a quality generates it on macOS and Windows hosts that run the target', () => {
+		assert.deepStrictEqual([
+			shouldGenerateNodeCompileCache('darwin', 'x64', product, { platform: 'darwin', arch: 'x64' }),
+			shouldGenerateNodeCompileCache('darwin', 'arm64', product, { platform: 'darwin', arch: 'x64' }),
+			shouldGenerateNodeCompileCache('win32', 'x64', product, { platform: 'win32', arch: 'x64' }),
+			shouldGenerateNodeCompileCache('win32', 'arm64', product, { platform: 'win32', arch: 'x64' }),
+			shouldGenerateNodeCompileCache('linux', 'x64', product, { platform: 'linux', arch: 'x64' }),
+			shouldGenerateNodeCompileCache('linux', 'x64', { ...product, quality: 'stable' }, { platform: 'darwin', arch: 'arm64' }),
+		], [true, false, true, false, false, true]);
 	});
 });

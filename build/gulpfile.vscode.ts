@@ -562,7 +562,13 @@ function generateNodeCompileCacheTask(platform: string, destinationFolderName: s
 		outputDirectory,
 		util.getVersionedResourcesFolder(platform, commit!),
 		product
-	);
+	).catch(err => {
+		if ((product as { quality?: string }).quality) {
+			throw err;
+		}
+
+		console.warn(`Skipping the Node.js compile cache: ${err instanceof Error ? err.message : String(err)}`);
+	});
 }
 
 const buildRoot = path.dirname(root);

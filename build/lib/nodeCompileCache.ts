@@ -27,12 +27,12 @@ export interface INodeCompileCachePaths {
 	readonly cacheDirectory: string;
 }
 
-export function shouldGenerateNodeCompileCache(platform: string, arch: string, product: INodeCompileCacheProduct): boolean {
-	if (!product.quality) {
-		return false;
+export function shouldGenerateNodeCompileCache(platform: string, arch: string, product: INodeCompileCacheProduct, host: { readonly platform: string; readonly arch: string } = process): boolean {
+	if (product.quality) {
+		return platform === 'darwin' ? arch === 'arm64' : (platform === 'linux' || platform === 'win32') && arch === 'x64';
 	}
 
-	return platform === 'darwin' ? arch === 'arm64' : (platform === 'linux' || platform === 'win32') && arch === 'x64';
+	return (platform === 'darwin' || platform === 'win32') && platform === host.platform && arch === host.arch;
 }
 
 export function getNodeCompileCachePaths(platform: string, outputDirectory: string, versionedResourcesFolder: string, product: INodeCompileCacheProduct): INodeCompileCachePaths {
