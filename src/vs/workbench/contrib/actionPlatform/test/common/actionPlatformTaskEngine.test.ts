@@ -13,7 +13,7 @@ import { IActionPlatformPipelineRun } from '../../common/actionPlatformPipelines
 import { ICheckpoint, ICheckpointPort } from '../../common/contextEngine/checkpoints.js';
 import { guardEvent, IGuardStep } from '../../common/contextEngine/executionGuard.js';
 import { IMemoryPort, IMemoryState } from '../../common/contextEngine/memory.js';
-import { branchName, CHECKPOINT_SKIPPED, detectInstallCommand, detectTestCommand, stripAiAttribution, IEngineAgentRun, IEnginePorts, IEnginePullRequestState, isConventionalCommit, parseTranslation, slugify, TaskEngine, translationPrompt } from '../../common/actionPlatformTaskEngine.js';
+import { branchName, CHECKPOINT_SKIPPED, IBaseSync, detectInstallCommand, detectTestCommand, stripAiAttribution, IEngineAgentRun, IEnginePorts, IEnginePullRequestState, isConventionalCommit, parseTranslation, slugify, TaskEngine, translationPrompt } from '../../common/actionPlatformTaskEngine.js';
 import { deriveTaskState, draftLane, ITask, LaneStage, lanesReadyToStart, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
 
 interface IScenario {
@@ -34,6 +34,7 @@ interface IScenario {
 	readonly testOutput?: string;
 	readonly tokenBudget?: number;
 	readonly minuteBudget?: number;
+	readonly syncs?: IBaseSync[];
 	readonly plan?: ITaskPlan;
 	readonly autonomy?: string;
 	readonly guardStopped?: string;
@@ -82,6 +83,11 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 			currentBranch: async () => task.apps.find(app => app.branch)?.branch ?? '',
 			bundle: async () => ({ bundle: 'QUJD', size: 3 }),
 			addExclude: async (_repo, entry) => { calls.push(`exclude ${entry}`); },
+			sync: scenario.syncs ? async () => {
+				calls.push('sync');
+
+				return scenario.syncs!.shift() ?? { state: 'current', files: [] };
+			} : undefined,
 			headMessage: scenario.headMessage ? async () => scenario.headMessage!.text : undefined,
 			amendHead: scenario.headMessage ? async (_path, text) => { scenario.headMessage!.amended.push(text); } : undefined,
 		},
@@ -702,6 +708,22 @@ suite('ActionPlatform task engine', () => {
 		assert.deepStrictEqual([planned, fixed].map(h => [h.task.pipeline?.preset, h.task.pipeline?.ask]), [['audit', []], ['agentOnly', undefined]]);
 	});
 
+	test('a rebase that stops on conflicts goes to the agent and the push resumes after the fix', async () => {
+		const resolved = harness(makeTask(), { syncs: [{ state: 'conflict', files: ['src/a.ts', 'src/b.ts'] }, { state: 'rebased', files: [] }] });
+		const untouched = harness(makeTask(), { syncs: [{ state: 'current', files: [] }] });
+
+		for (const h of [resolved, untouched]) {
+			await h.engine.runLane('T-1', 'api', CancellationToken.None);
+			h.engine.dispose();
+		}
+
+		assert.deepStrictEqual({
+			syncs: [resolved, untouched].map(h => h.calls.filter(call => call === 'sync').length),
+			prompt: resolved.prompts.some(prompt => prompt.includes('stopped on conflicts in:\n- src/a.ts\n- src/b.ts') && prompt.includes('Do not run git commands')),
+			pushes: [resolved, untouched].map(h => h.calls.filter(call => call.startsWith('push api')).length),
+		}, { syncs: [2, 1], prompt: true, pushes: [1, 1] });
+	});
+
 	test('the time budget blocks a lane that has run for too long', async () => {
 		const started = makeTask();
 		const old = { ...started, apps: started.apps.map(lane => ({ ...lane, stages: [{ stage: LaneStage.Issue, status: 'done' as const, startedAt: 1 }] })) };
@@ -848,8 +870,10 @@ suite('ActionPlatform task engine', () => {
 			refused({ op: 'worktreeAdd', repo, path: '/elsewhere/x', branch: 'feature/1', base: 'develop', existing: false }),
 			refused({ op: 'worktreeRemove', repo, path: `${repo}/.worktrees/12-x`, confirmed: false }),
 			refused({ op: 'fetch', repo, branch: '--upload-pack=evil' }),
+			refused({ op: 'rebase', repo, path: repo, base: 'develop', step: 'start' }),
+			buildTaskGitCommand({ op: 'rebase', repo, path: `${repo}/.worktrees/12-x`, base: 'develop', step: 'continue' }).args,
 			buildTaskGitCommand({ op: 'worktreeAdd', repo, path: `${repo}/.worktrees/12-x`, branch: 'feature/12-x', base: 'develop', existing: false }),
-		], [true, false, true, true, true, true, { cwd: repo, args: ['worktree', 'add', '-b', 'feature/12-x', '--', `${repo}/.worktrees/12-x`, 'origin/develop'] }]);
+		], [true, false, true, true, true, true, true, ['-c', 'core.editor=true', 'rebase', '--continue'], { cwd: repo, args: ['worktree', 'add', '-b', 'feature/12-x', '--', `${repo}/.worktrees/12-x`, 'origin/develop'] }]);
 	});
 
 	test('translation prompt and reply', () => {
