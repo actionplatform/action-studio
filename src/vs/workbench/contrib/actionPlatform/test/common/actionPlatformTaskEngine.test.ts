@@ -683,7 +683,7 @@ suite('ActionPlatform task engine', () => {
 
 	test('an audit skips tests and delivery, opens one issue per finding and closes the issue with the report', async () => {
 		const findings = '[{"title":"Token in log","severity":"high","body":"Logged in plain text."},{"title":"Weak hash","severity":"bogus","body":"md5 is used."},{"body":"no title"}]';
-		const audit = harness({ ...makeTask(), pipeline: { preset: 'audit' } }, { commits: [], agentText: `Scope: the api.\nAUDIT_FINDINGS: ${findings}\nNO_CHANGES_NEEDED: audit complete` });
+		const audit = harness({ ...makeTask(), pipeline: { preset: 'audit' } }, { commits: [], agentText: `Scope: the whole api. Method: read every route and handler. Result: two problems.\nAUDIT_FINDINGS: ${findings}\nNO_CHANGES_NEEDED: audit complete` });
 
 		await audit.engine.runLane('T-1', 'api', CancellationToken.None);
 		audit.engine.dispose();
@@ -696,8 +696,23 @@ suite('ActionPlatform task engine', () => {
 		}, { lane: [LaneStage.Merged, 'done'], issues: 3, closed: 1, delivery: [] });
 	});
 
+	test('an incomplete audit goes back to the agent and blocks at the retry cap', async () => {
+		const done = harness({ ...makeTask(), pipeline: { preset: 'audit' } }, { commits: [], agentText: 'Scope: the api. Method: read every route. Result: nothing to report.\nAUDIT_FINDINGS: []' });
+		const lacking = harness({ ...makeTask(), pipeline: { preset: 'audit' } }, { commits: [], maxRetries: 2, agentText: 'Looks fine' });
+
+		for (const h of [done, lacking]) {
+			await h.engine.runLane('T-1', 'api', CancellationToken.None);
+			h.engine.dispose();
+		}
+
+		assert.deepStrictEqual([done, lacking].map(h => [laneSummary(h.task)[0].status, h.calls.filter(call => call.startsWith('agent')).length, laneSummary(h.task)[0].reason]), [
+			['done', 1, undefined],
+			['blocked', 3, 'The audit is still incomplete after 2 automatic retries: The audit has no report: write it as your final message, before the AUDIT_FINDINGS line. The AUDIT_FINDINGS: line is missing: add it with a JSON array, [] when there is nothing to open.'],
+		]);
+	});
+
 	test('the agent plan chooses the pipeline of an auto task and fills in the default when it fails', async () => {
-		const planned = harness({ ...makeTask(), pipeline: { preset: 'auto', ask: [LaneStage.Merge] } }, { plan: { preset: 'audit', reason: 'It is a review.' }, commits: [], agentText: 'AUDIT_FINDINGS: []\nNO_CHANGES_NEEDED: audit complete' });
+		const planned = harness({ ...makeTask(), pipeline: { preset: 'auto', ask: [LaneStage.Merge] } }, { plan: { preset: 'audit', reason: 'It is a review.' }, commits: [], agentText: 'Scope: the whole api. Method: read every route and handler. Result: no problems.\nAUDIT_FINDINGS: []\nNO_CHANGES_NEEDED: audit complete' });
 		const fixed = harness({ ...makeTask(), pipeline: { preset: 'agentOnly' } }, { plan: { preset: 'audit', reason: 'ignored' } });
 
 		for (const h of [planned, fixed]) {

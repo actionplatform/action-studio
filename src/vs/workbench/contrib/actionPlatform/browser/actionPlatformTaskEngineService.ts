@@ -43,8 +43,10 @@ import {
 	TaskEngine,
 	translationPrompt,
 } from '../common/actionPlatformTaskEngine.js';
+import { pendingUpdateIndexes } from '../common/actionPlatformLearnings.js';
 import { parsePlan, planPrompt } from '../common/actionPlatformPlanner.js';
-import { ITask, LaneStage, lanesReadyToStart } from '../common/actionPlatformTasks.js';
+import { IActionPlatformContextUpdates } from './actionPlatformContextUpdates.js';
+import { ITask, ITaskApp, LaneStage, lanesReadyToStart } from '../common/actionPlatformTasks.js';
 import { allowOncePattern, IActionPlatformAgentRuntime } from './actionPlatformAgentRuntime.js';
 import { IActionPlatformAgentDetection } from './actionPlatformQuickSetup.js';
 import { IActionPlatformService } from './actionPlatformService.js';
@@ -124,6 +126,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 		@INotificationService private readonly notificationService: INotificationService,
 		@IActionPlatformInitiativesService private readonly initiatives: IActionPlatformInitiativesService,
 		@IActionPlatformBackend private readonly backend: IActionPlatformBackend,
+		@IActionPlatformContextUpdates private readonly contextUpdates: IActionPlatformContextUpdates,
 	) {
 		super();
 		this.enginePorts = this.ports();
@@ -131,6 +134,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 		this._register(toDisposable(() => this.engine.dispose()));
 		this.onDidChangeLane = this.engine.onDidChangeLane;
 		this._register(this.engine.onDidChangeLane(() => this.startReadyDependents()));
+		this._register(this.engine.onDidChangeLane(({ taskId, appId, lane }) => this.saveLearnings(taskId, appId, lane)));
 		this.limiter = new Limiter(detection.defaults().maxParallel);
 		this._register(detection.onDidChange(() => this.limiter = new Limiter(detection.defaults().maxParallel)));
 		this._register(this.workspaces.onDidChange(() => this.cliProfilePromise = undefined));
@@ -886,6 +890,31 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 					await this.engine.setLane(id, lane.appId, current => ({ ...current, status: 'stopped', blockedReason: localize('actionPlatform.engine.stopped', "Stopped") }));
 				}
 			}
+		}
+	}
+
+	private readonly savingLearnings = new Set<string>();
+
+	private async saveLearnings(taskId: string, appId: string, lane: ITaskApp): Promise<void> {
+		const defaults = this.detection.defaults();
+		const key = laneKey(taskId, appId);
+
+		if (lane.status !== 'done' || !defaults.autoSaveContext || this.savingLearnings.has(key) || (this.tasks.get(taskId)?.autonomy ?? defaults.autonomy) !== 'full') {
+			return;
+		}
+
+		this.savingLearnings.add(key);
+
+		try {
+			if (!await this.contextUpdates.canSave()) {
+				return;
+			}
+
+			for (const index of pendingUpdateIndexes(lane)) {
+				await this.contextUpdates.save(taskId, appId, index).catch(() => undefined);
+			}
+		} finally {
+			this.savingLearnings.delete(key);
 		}
 	}
 
