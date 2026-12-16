@@ -62,6 +62,12 @@ suite('ActionPlatform agents', () => {
 		assert.deepStrictEqual([evaluatePolicy(table[9], WT, 'strict').allowed, evaluatePolicy(table[13], WT, 'strict').allowed], [false, false]);
 	});
 
+	test('the GitHub CLI runs without asking while the other code host CLIs still ask', () => {
+		const decide = (command: string) => evaluatePolicy({ id: '1', name: 'Bash', input: { command } }, WT, 'recommended').allowed;
+
+		assert.deepStrictEqual([decide('gh pr view 42 --json state'), decide('gh pr checks 42 && git status'), decide('glab mr view 1')], [true, true, false]);
+	});
+
 	test('claude stream-json parser', () => {
 		const events = parse(agentProvider('claude'), [
 			{ type: 'system', subtype: 'init', session_id: 's-1', model: 'claude-sonnet' },
