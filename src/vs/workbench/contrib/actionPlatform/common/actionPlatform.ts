@@ -19,6 +19,9 @@ export const enum ActionPlatformSettings {
 	ServerUrl = 'actionPlatform.serverUrl',
 	Organization = 'actionPlatform.organization',
 	TokenScope = 'actionPlatform.tokenScope',
+	LiveEnabled = 'actionPlatform.live.enabled',
+	LiveMachineName = 'actionPlatform.live.machineName',
+	LiveLogs = 'actionPlatform.live.logs',
 }
 
 export const enum ActionPlatformCommands {
