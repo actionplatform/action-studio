@@ -55,6 +55,15 @@ function preflightSection(issueNumber: number): string {
 	].join('\n');
 }
 
+const ISSUE_COMMENT_LIMIT = 60000;
+
+function noChangesReport(output: string): string {
+	const report = stripAiAttribution(output.trim());
+	const body = report.length > ISSUE_COMMENT_LIMIT ? `${report.slice(0, ISSUE_COMMENT_LIMIT)}\n\n[report truncated]` : report;
+
+	return `Completed without code changes.\n\n${body}`;
+}
+
 export class TaskEngineError extends Error {
 
 	constructor(readonly kind: TaskErrorKind, message: string, readonly blocked = false) {
@@ -1381,7 +1390,7 @@ export class TaskEngine {
 		return next;
 	}
 
-	private async closeIssue(taskId: string, appId: string, cwd: string, version: string): Promise<void> {
+	private async closeIssue(taskId: string, appId: string, cwd: string, version?: string, report?: string): Promise<void> {
 		const task = this.task(taskId);
 
 		const lane = task.apps.find(candidate => candidate.appId === appId);
@@ -1391,7 +1400,7 @@ export class TaskEngine {
 			return;
 		}
 
-		const comment = `Delivered: merged and released to production as ${version}.`;
+		const comment = report ?? `Delivered: merged and released to production as ${version}.`;
 
 		await this.ports.cli.run(cwd, ['gh', 'issue', 'close', issue.url, '--reason', 'completed', '--comment', comment], 60_000).catch(() => undefined);
 	}
@@ -1463,6 +1472,7 @@ export class TaskEngine {
 
 		if (!commits.length && !dirty && NO_CHANGES_MARKER.test(agentOutput)) {
 			await this.record(taskId, appId, LaneStage.Commit, { output: agentOutput.match(NO_CHANGES_MARKER)![0] });
+			await this.closeIssue(taskId, appId, app.repo, undefined, noChangesReport(agentOutput));
 
 			return LaneStage.Merged;
 		}

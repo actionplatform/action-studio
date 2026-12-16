@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.10]
+
+### Fixed
+- A task that ends without code changes (an audit, or an issue already fixed) posts the agent's report on the issue and closes it, instead of leaving it open without a result.
+- Agent runs can run `pytest`, `python -m pytest` and `poetry run pytest` without a permission prompt.
+
 ## [1.150.0-action.9]
 
 ### Added

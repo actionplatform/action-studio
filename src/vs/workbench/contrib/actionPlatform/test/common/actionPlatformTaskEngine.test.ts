@@ -490,7 +490,8 @@ suite('ActionPlatform task engine', () => {
 			duplicate.calls.filter(call => call.includes('pr=true')).length,
 			laneSummary(unchanged.task)[0].stage,
 			laneSummary(unchanged.task)[0].status,
-		], [0, LaneStage.Merged, 'done']);
+			unchanged.calls.filter(call => call === 'cli issue').length,
+		], [0, LaneStage.Merged, 'done', 1]);
 	});
 
 	test('a deploy that the platform already started is followed instead of failing on a transient error', async () => {
