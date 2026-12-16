@@ -32,6 +32,8 @@ interface IScenario {
 	readonly deploy?: { readonly scope: string; readonly failOn?: string; readonly listing?: string };
 	readonly testOutput?: string;
 	readonly tokenBudget?: number;
+	readonly minuteBudget?: number;
+	readonly autonomy?: string;
 	readonly guardStopped?: string;
 	readonly agentFailure?: Partial<IEngineAgentRun>;
 	readonly installCommand?: readonly string[];
@@ -196,7 +198,7 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 			},
 		},
 		app: (_task, lane) => ({ repo: `/root/o/p/${lane.appName}`, defaultBranch: 'develop' }),
-		defaults: () => resolveDefaults(key => key === ActionPlatformTaskSettings.AutoRoute ? scenario.autoRoute === true : key === ActionPlatformTaskSettings.AutoReview ? scenario.autoReview === true : key === ActionPlatformTaskSettings.AutoDeploy ? !!scenario.deploy : key === ActionPlatformTaskSettings.DeployScope ? scenario.deploy?.scope : key === ActionPlatformTaskSettings.TokenBudget ? scenario.tokenBudget ?? 0 : key === ActionPlatformTaskSettings.MaxRetries && scenario.maxRetries !== undefined ? scenario.maxRetries : RECOMMENDED_SETTINGS[key as ActionPlatformTaskSettings], [{ id: 'claude', installed: true }]),
+		defaults: () => resolveDefaults(key => key === ActionPlatformTaskSettings.AutoRoute ? scenario.autoRoute === true : key === ActionPlatformTaskSettings.AutoReview ? scenario.autoReview === true : key === ActionPlatformTaskSettings.AutoDeploy ? !!scenario.deploy : key === ActionPlatformTaskSettings.DeployScope ? scenario.deploy?.scope : key === ActionPlatformTaskSettings.TokenBudget ? scenario.tokenBudget ?? 0 : key === ActionPlatformTaskSettings.MinuteBudget && scenario.minuteBudget !== undefined ? scenario.minuteBudget : key === ActionPlatformTaskSettings.Autonomy && scenario.autonomy ? scenario.autonomy : key === ActionPlatformTaskSettings.MaxRetries && scenario.maxRetries !== undefined ? scenario.maxRetries : RECOMMENDED_SETTINGS[key as ActionPlatformTaskSettings], [{ id: 'claude', installed: true }]),
 		sleep: async () => undefined,
 		initiative: scenario.initiative,
 		warn: (_taskId, _appId, message) => { warnings.push(message); },
@@ -446,7 +448,7 @@ suite('ActionPlatform task engine', () => {
 
 		assert.deepStrictEqual([ok, refused, off].map(h => [laneSummary(h.task)[0].stage, h.calls.filter(call => call.startsWith('cli'))]), [
 			[LaneStage.Merged, ['cli releases create', 'cli releases notes', 'cli deployments create', 'cli deployments wait', 'cli merge', 'cli releases create', 'cli releases notes', 'cli deployments create', 'cli deployments wait', 'cli issue']],
-			[LaneStage.Merge, ['cli releases create', 'cli releases notes', 'cli deployments create', 'cli deployments wait', 'cli merge', 'cli merge', 'cli merge', 'cli merge', 'cli merge', 'cli merge', 'cli merge']],
+			[LaneStage.Merge, ['cli releases create', 'cli releases notes', 'cli deployments create', 'cli deployments wait', 'cli merge', 'cli merge', 'cli merge']],
 			[LaneStage.Review, []],
 		]);
 	});
@@ -505,7 +507,7 @@ suite('ActionPlatform task engine', () => {
 
 		assert.deepStrictEqual([started, absent].map(h => [laneSummary(h.task)[0].stage, h.calls.filter(call => call.startsWith('cli deployments'))]), [
 			[LaneStage.Merged, ['cli deployments create', 'cli deployments list', 'cli deployments wait', 'cli deployments create', 'cli deployments list', 'cli deployments wait']],
-			[LaneStage.DeployDev, ['cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list']],
+			[LaneStage.DeployDev, ['cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list', 'cli deployments create', 'cli deployments list']],
 		]);
 	});
 
@@ -651,6 +653,34 @@ suite('ActionPlatform task engine', () => {
 			['done', undefined, 2, ['The task used 15 of its 18 token budget.']],
 			['blocked', 'The task reached its token budget (15 of 10 tokens). Raise actionPlatform.tasks.tokenBudget to continue.', 1, []],
 		]);
+	});
+
+	test('the autonomy level holds the lane at the first gated stage', async () => {
+		const ask = harness(makeTask(), { autonomy: 'ask' });
+		const safe = harness(makeTask(), { autonomy: 'safe', autoReview: true, deploy: { scope: 'dev' } });
+		const full = harness(makeTask(), { autonomy: 'full' });
+
+		for (const h of [ask, safe, full]) {
+			await h.engine.runLane('T-1', 'api', CancellationToken.None);
+			h.engine.dispose();
+		}
+
+		assert.deepStrictEqual([ask, safe, full].map(h => [laneSummary(h.task)[0].stage, laneSummary(h.task)[0].status]), [
+			[LaneStage.Push, 'waiting'],
+			[LaneStage.Merge, 'waiting'],
+			[LaneStage.Review, 'done'],
+		]);
+	});
+
+	test('the time budget blocks a lane that has run for too long', async () => {
+		const started = makeTask();
+		const old = { ...started, apps: started.apps.map(lane => ({ ...lane, stages: [{ stage: LaneStage.Issue, status: 'done' as const, startedAt: 1 }] })) };
+		const h = harness(old, { minuteBudget: 30 });
+
+		await h.engine.runLane('T-1', 'api', CancellationToken.None);
+		h.engine.dispose();
+
+		assert.deepStrictEqual([laneSummary(h.task)[0].status, laneSummary(h.task)[0].reason], ['blocked', 'The task reached its time budget of 30 minutes. Raise actionPlatform.tasks.minuteBudget to continue.']);
 	});
 
 	test('the execution guard warns on repeated steps, stops at five and blocks the lane', async () => {
