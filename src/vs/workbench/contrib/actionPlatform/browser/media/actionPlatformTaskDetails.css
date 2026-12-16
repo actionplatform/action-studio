@@ -1200,7 +1200,7 @@
 	background: var(--vscode-button-background);
 	color: var(--vscode-button-foreground);
 	font-size: 12px;
-	box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
+	transition: opacity 140ms ease;
 }
 
 .action-platform-tasks.ap-td .ap-td-jump[hidden] {
@@ -1815,4 +1815,254 @@
 	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 0;
+	min-width: 0;
+	container: ap-log / inline-size;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-livebar {
+	flex-wrap: nowrap;
+	gap: 6px;
+	min-width: 0;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-search {
+	flex: 1 1 200px;
+	min-width: 0;
+}
+
+.action-platform-tasks.ap-td .ap-td-search-count {
+	flex-shrink: 0;
+	color: var(--vscode-descriptionForeground);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.action-platform-tasks.ap-td .ap-td-log-filter {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 4px;
+	height: 28px;
+	padding: 0 4px 0 8px;
+	border: 1px solid var(--vscode-dropdown-border, var(--ap-border));
+	border-radius: 6px;
+	background: var(--vscode-dropdown-background);
+	color: var(--vscode-dropdown-foreground);
+}
+
+.action-platform-tasks.ap-td .ap-td-log-filter:focus-within {
+	border-color: var(--vscode-focusBorder);
+}
+
+.action-platform-tasks.ap-td .ap-td-log-filter select {
+	min-width: 0;
+	border: none;
+	background: transparent;
+	color: inherit;
+	font-size: 12px;
+	outline: none;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-live-actions {
+	flex-shrink: 0;
+	gap: 2px;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-toggle {
+	width: 28px;
+	padding: 0;
+	justify-content: center;
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-toggle:focus-visible,
+.action-platform-tasks.ap-td .ap-td-log-more:focus-visible,
+.action-platform-tasks.ap-td .ap-td-log-count:focus-visible,
+.action-platform-tasks.ap-td .ap-td-log-earlier:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line {
+	display: grid;
+	grid-template-columns: max-content 16px minmax(0, 1fr) auto;
+	column-gap: 10px;
+	align-items: start;
+	padding: 3px 4px;
+	border-radius: 4px;
+	white-space: normal;
+	transition: background-color 120ms ease;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line.error:hover,
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line.permission:hover {
+	background: color-mix(in srgb, var(--ap-error) 12%, transparent);
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line.fresh {
+	animation: ap-td-log-in 140ms ease-out;
+}
+
+@keyframes ap-td-log-in {
+	from {
+		opacity: 0;
+		transform: translateY(2px);
+	}
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-time {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-text {
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-content.ap-td-log-clamped {
+	max-height: calc(12 * 1.5em);
+	overflow: hidden;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-markdown pre,
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-code pre {
+	margin: 4px 0;
+	padding: 6px 8px;
+	overflow-x: auto;
+	border: 1px solid var(--ap-border);
+	border-radius: 4px;
+	background: var(--vscode-textCodeBlock-background);
+	white-space: pre;
+}
+
+.action-platform-tasks.ap-td .ap-td-logview .ap-td-markdown a,
+.action-platform-tasks.ap-td .ap-td-log-link {
+	color: var(--vscode-textLink-foreground);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.action-platform-tasks.ap-td .ap-td-log-link:hover {
+	color: var(--vscode-textLink-activeForeground);
+}
+
+.action-platform-tasks.ap-td .ap-td-log-error {
+	color: var(--ap-error);
+}
+
+.action-platform-tasks.ap-td .ap-td-log-stack {
+	padding-left: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.action-platform-tasks.ap-td .ap-td-log-match {
+	border-radius: 4px;
+	background: var(--vscode-editor-findMatchHighlightBackground);
+	color: inherit;
+	outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
+}
+
+.action-platform-tasks.ap-td .ap-td-log-more,
+.action-platform-tasks.ap-td .ap-td-log-earlier {
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--vscode-textLink-foreground);
+	font-family: var(--vscode-font-family);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.action-platform-tasks.ap-td .ap-td-log-more:hover,
+.action-platform-tasks.ap-td .ap-td-log-earlier:hover {
+	color: var(--vscode-textLink-activeForeground);
+}
+
+.action-platform-tasks.ap-td .ap-td-log-earlier {
+	display: block;
+	margin: 0 auto 6px;
+}
+
+.action-platform-tasks.ap-td .ap-td-log-earlier[hidden] {
+	display: none;
+}
+
+.action-platform-tasks.ap-td .ap-td-log-status {
+	display: inline-flex;
+	justify-content: flex-end;
+	min-width: 0;
+}
+
+.action-platform-tasks.ap-td .ap-td-log-count {
+	height: 18px;
+	padding: 0 6px;
+	border: 1px solid var(--ap-border);
+	border-radius: 8px;
+	background: var(--vscode-badge-background);
+	color: var(--vscode-badge-foreground);
+	font-family: var(--vscode-font-family);
+	font-size: 11px;
+	cursor: pointer;
+	transition: background-color 120ms ease;
+}
+
+.action-platform-tasks.ap-td .ap-td-log-repeats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 10px;
+	grid-column: 3 / -1;
+	min-width: 0;
+}
+
+@container ap-log (max-width: 520px) {
+	.action-platform-tasks.ap-td .ap-td-logview .ap-td-livebar {
+		flex-wrap: wrap;
+	}
+
+	.action-platform-tasks.ap-td .ap-td-logview .ap-td-search {
+		flex-basis: 100%;
+	}
+
+	.action-platform-tasks.ap-td .ap-td-logview .ap-td-live-actions {
+		margin-left: auto;
+	}
+}
+
+@container ap-log (max-width: 360px) {
+	.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line {
+		grid-template-columns: 16px minmax(0, 1fr) auto;
+	}
+
+	.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line > .ap-td-log-time {
+		display: none;
+	}
+
+	.action-platform-tasks.ap-td .ap-td-log-repeats {
+		grid-column: 2 / -1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.action-platform-tasks.ap-td .ap-td-logview .ap-td-log-line.fresh {
+		animation: none;
+	}
+}
+
+.monaco-workbench.reduce-motion .action-platform-tasks.ap-td .ap-td-logview * {
+	transition: none !important;
+	animation: none !important;
 }

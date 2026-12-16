@@ -15,8 +15,7 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { fromNow } from '../../../../base/common/date.js';
 import { toErrorMessage } from '../../../../base/common/errorMessage.js';
-import { MarkdownString } from '../../../../base/common/htmlContent.js';
-import { DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { DisposableStore, IDisposable, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { joinPath } from '../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -29,7 +28,7 @@ import { IContextMenuService } from '../../../../platform/contextview/browser/co
 import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IEditorOptions } from '../../../../platform/editor/common/editor.js';
 import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
-import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IMarkdownRendererService } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { IOpenerService } from '../../../../platform/opener/common/opener.js';
@@ -45,7 +44,6 @@ import { EditorInput } from '../../../common/editor/editorInput.js';
 import { IEditorGroup } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IHostService } from '../../../services/host/browser/host.js';
-import { parseAnsi } from '../common/actionPlatformAnsi.js';
 import { ICommit, parseLog } from '../common/actionPlatformTaskEngine.js';
 import {
 	aggregateStep,
@@ -55,22 +53,17 @@ import {
 	IDiffFile,
 	ILaneContext,
 	inspectStage,
-	isNearBottom,
 	LaneAction,
 	laneError,
 	laneStepState,
 	taskRounds,
 	type ITaskRound,
-	LIVE_FILTERS,
-	LiveFilter,
-	matchesLiveFilter,
 	MetricKey,
 	missionCounters,
 	parseDiffStat,
 	redactSecrets,
 	retryInfo,
 	shortenPath,
-	splitContextUpdates,
 } from '../common/actionPlatformMissionControl.js';
 import { initiativeLaneGraph, taskLaneRelations } from '../common/actionPlatformInitiatives.js';
 import { initiativeSiblingLanes, ITask, ITaskApp, LANE_STAGES, laneDependencyState, LaneStage, LaneStatus, readyToSend, TaskState } from '../common/actionPlatformTasks.js';
@@ -90,6 +83,7 @@ import { describeEvent, IActionPlatformTaskEngine } from './actionPlatformTaskEn
 import { ActionPlatformTaskCommands, stateLabel } from './actionPlatformTasksEditor.js';
 import { IActionPlatformTaskDetailHost } from './actionPlatformTaskDetailView.js';
 import { IActionPlatformTasksService, ITaskEventRecord } from './actionPlatformTasksService.js';
+import { createTaskLogState, TaskLogView } from './actionPlatformTaskLogView.js';
 
 export const enum ActionPlatformMissionControlCommands {
 	OpenMissionControl = 'actionPlatform.openMissionControl',
@@ -101,8 +95,6 @@ export const enum ActionPlatformMissionControlCommands {
 const taskIcon = registerIcon('action-platform-task-icon', Codicon.rocket, localize('actionPlatform.taskIcon', "Icon of the Action Platform task page."));
 
 const LIVE_LIMIT = 2000;
-
-const LOG_LINES = 500;
 
 const LOGS_HEIGHT_KEY = 'actionPlatform.taskDetails.logsHeight';
 
@@ -126,22 +118,6 @@ const METRIC_ICONS: Readonly<Record<MetricKey, ThemeIcon>> = {
 	failed: Codicon.error,
 };
 
-function logIcon(kind: string): ThemeIcon {
-	switch (kind) {
-		case 'message': return Codicon.comment;
-		case 'result': return Codicon.check;
-		case 'command': return Codicon.terminal;
-		case 'toolCall': return Codicon.tools;
-		case 'toolResult': return Codicon.output;
-		case 'fileEdit': return Codicon.edit;
-		case 'error': return Codicon.error;
-		case 'permission': return Codicon.shield;
-		case 'input': return Codicon.account;
-		case 'usage': return Codicon.dashboard;
-		default: return Codicon.circleSmall;
-	}
-}
-
 function tabLabel(tab: DetailTab): string {
 	switch (tab) {
 		case 'live': return localize('actionPlatform.mc.tab.live', "Live");
@@ -150,17 +126,6 @@ function tabLabel(tab: DetailTab): string {
 		case 'tests': return localize('actionPlatform.mc.tab.tests', "Tests");
 		case 'git': return localize('actionPlatform.mc.tab.git', "Git");
 		case 'context': return localize('actionPlatform.mc.tab.context', "Context");
-	}
-}
-
-function liveFilterLabel(filter: LiveFilter): string {
-	switch (filter) {
-		case 'all': return localize('actionPlatform.mc.filter.all', "All");
-		case 'messages': return localize('actionPlatform.mc.filter.messages', "Messages");
-		case 'tools': return localize('actionPlatform.mc.filter.tools', "Tools");
-		case 'commands': return localize('actionPlatform.mc.filter.commands', "Commands");
-		case 'tests': return localize('actionPlatform.mc.filter.tests', "Tests");
-		case 'errors': return localize('actionPlatform.mc.filter.errors', "Errors");
 	}
 }
 
@@ -296,12 +261,6 @@ interface IGitInfo {
 	readonly error?: string;
 }
 
-interface ILiveView {
-	readonly toolbar: HTMLElement;
-	readonly log: HTMLElement;
-	readonly jump: HTMLElement;
-}
-
 export class ActionPlatformMissionControlEditor extends EditorPane {
 
 	static readonly ID = 'workbench.editor.actionPlatformTask';
@@ -314,15 +273,13 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 	private resizer: HTMLElement | undefined;
 	private tabBar: HTMLElement | undefined;
 	private body: HTMLElement | undefined;
-	private liveView: ILiveView | undefined;
-	private liveStop: HTMLButtonElement | undefined;
+	private logView: TaskLogView | undefined;
 	private readonly lastLineElements = new Map<string, HTMLElement>();
 	private readonly mainStore = this._register(new MutableDisposable<DisposableStore>());
 	private readonly docked = this._register(new MutableDisposable<IDisposable>());
 	private readonly detailStore = this._register(new MutableDisposable<DisposableStore>());
 	private readonly bodyStore = this._register(new MutableDisposable<DisposableStore>());
 	private readonly tabBarStore = this._register(new MutableDisposable<DisposableStore>());
-	private readonly liveToolbarStore = this._register(new MutableDisposable<DisposableStore>());
 	private readonly renderScheduler = this._register(new RunOnceScheduler(() => this.render(), 100));
 	private readonly liveScheduler = this._register(new RunOnceScheduler(() => this.flushLive(), 100));
 	private taskId: string | undefined;
@@ -337,17 +294,8 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 	private sendingChanges = false;
 	private tab: DetailTab = 'live';
 	private detailKey: string | undefined;
-	private liveFilter: LiveFilter = 'all';
-	private liveQuery = '';
-	private readonly liveClearedAt = new Map<string, number>();
-	private autoScroll = true;
-	private following = true;
-	private unseen = 0;
+	private readonly logState = createTaskLogState();
 	private logsMaximized = false;
-	private readonly logMarkdown = new Map<Element, IDisposable>();
-	private liveScrollTop: number | undefined;
-	private livePaused = false;
-	private liveRaw = false;
 	private live: ITaskEventRecord[] = [];
 	private pendingLive: ITaskEventRecord[] = [];
 	private readonly drafts = new Map<string, string>();
@@ -378,9 +326,9 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		@IContextMenuService private readonly contextMenuService: IContextMenuService,
 		@IMarkdownRendererService private readonly markdownRenderer: IMarkdownRendererService,
 		@IActionPlatformTaskDetailHost private readonly detailHost: IActionPlatformTaskDetailHost,
+		@IInstantiationService private readonly instantiationService: IInstantiationService,
 	) {
 		super(ActionPlatformMissionControlEditor.ID, group, telemetryService, themeService, storage);
-		this._register(toDisposable(() => this.disposeLogMarkdown()));
 	}
 
 	protected override createEditor(parent: HTMLElement): void {
@@ -428,13 +376,13 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			this.metricFilter = undefined;
 			this.stageFilter = undefined;
 			this.expanded.clear();
-			this.liveClearedAt.clear();
+			this.logState.clearedAt.clear();
 			this.instructions.open = true;
 			this.instructions.expanded = false;
 			this.roundsOpen = false;
 			this.openRounds.clear();
-			this.following = true;
-			this.liveScrollTop = undefined;
+			this.logState.following = true;
+			this.logState.scrollTop = undefined;
 			this.detailKey = undefined;
 			this.live = [];
 			this.pendingLive = [];
@@ -1486,11 +1434,9 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			this.detailStore.clear();
 			this.bodyStore.clear();
 			this.tabBarStore.clear();
-			this.liveToolbarStore.clear();
 			this.tabBar = undefined;
 			this.body = undefined;
-			this.liveView = undefined;
-			this.liveStop = undefined;
+			this.logView = undefined;
 			this.detailKey = undefined;
 			clearNode(this.detail);
 		}
@@ -1517,7 +1463,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		this.renderTabBar(task, lane);
 
 		if (this.tab === 'live') {
-			this.renderLiveToolbar(task, lane);
+			this.logView?.refresh();
 		} else if (!this.isEditing(this.body)) {
 			this.renderBody(task, lane);
 		}
@@ -1529,10 +1475,6 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 
 		if (!this.detail) {
 			return;
-		}
-
-		if (this.liveView) {
-			this.liveScrollTop = this.liveView.log.scrollTop;
 		}
 
 		this.clearDetail();
@@ -1643,9 +1585,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		const store = new DisposableStore();
 
 		this.bodyStore.value = store;
-		this.liveToolbarStore.clear();
-		this.liveView = undefined;
-		this.liveStop = undefined;
+		this.logView = undefined;
 		clearNode(body);
 		body.classList.toggle('live', this.tab === 'live');
 
@@ -1676,271 +1616,30 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 	}
 
 	private renderLive(panel: HTMLElement, task: ITask, lane: ITaskApp, store: DisposableStore): void {
-		const toolbar = append(panel, $('.ap-td-livebar'));
-		const wrap = append(panel, $('.ap-td-logwrap'));
-		const log = append(wrap, $('.ap-td-log'));
-		const jump = append(wrap, $('button.ap-td-jump')) as HTMLButtonElement;
+		const appId = lane.appId;
+		const current = () => {
+			const entry = this.task?.apps.find(app => app.appId === appId);
 
-		log.setAttribute('role', 'log');
-		log.setAttribute('aria-live', 'polite');
-		log.setAttribute('aria-label', localize('actionPlatform.mc.liveLabel', "Live output of {0}", lane.appName));
-		log.tabIndex = 0;
-		jump.appendChild(renderIcon(Codicon.arrowDown));
-		append(jump, $('span')).textContent = localize('actionPlatform.mc.jumpLatest', "Jump to Latest");
-		jump.hidden = true;
-		store.add(addDisposableListener(jump, EventType.CLICK, () => {
-			this.following = true;
-			this.unseen = 0;
-			jump.hidden = true;
-			log.scrollTop = log.scrollHeight;
+			return this.task && entry ? { task: this.task, lane: entry } : undefined;
+		};
+
+		this.logView = store.add(this.instantiationService.createInstance(TaskLogView, panel, this.logState, {
+			appId,
+			appName: lane.appName,
+			events: () => this.live,
+			isDocked: () => this.detailHost.element === this.detail,
+			isMaximized: () => this.logsMaximized,
+			toggleMaximized: () => {
+				this.logsMaximized = !this.logsMaximized;
+				this.root?.classList.toggle('ap-td-logs-max', this.logsMaximized);
+			},
+			canStop: () => {
+				const state = current();
+
+				return !!state && canRunLaneAction(LaneAction.Stop, state.lane, this.laneContext(state.task, state.lane));
+			},
+			stop: () => this.engine.stop([task.id], appId),
 		}));
-		store.add(addDisposableListener(log, EventType.SCROLL, () => {
-			this.following = isNearBottom(log.scrollTop, log.clientHeight, log.scrollHeight);
-			this.liveScrollTop = log.scrollTop;
-
-			if (this.following) {
-				this.unseen = 0;
-				jump.hidden = true;
-			}
-		}));
-
-		this.liveView = { toolbar, log, jump };
-		this.renderLiveToolbar(task, lane);
-		this.renderLogLines();
-
-		if (this.following || this.liveScrollTop === undefined) {
-			log.scrollTop = log.scrollHeight;
-		} else {
-			log.scrollTop = this.liveScrollTop;
-		}
-	}
-
-	private renderLiveToolbar(task: ITask, lane: ITaskApp): void {
-		const view = this.liveView;
-
-		if (!view) {
-			return;
-		}
-
-		const toolbar = view.toolbar;
-
-		if (this.isEditing(toolbar)) {
-			if (this.liveStop) {
-				this.liveStop.disabled = !canRunLaneAction(LaneAction.Stop, lane, this.laneContext(task, lane));
-			}
-
-			return;
-		}
-
-		const focusKey = isHTMLElement(getActiveElement()) && toolbar.contains(getActiveElement()) ? (getActiveElement() as HTMLElement).dataset.focusKey : undefined;
-		const store = new DisposableStore();
-
-		this.liveToolbarStore.value = store;
-		clearNode(toolbar);
-
-		const filters = append(toolbar, $('.ap-td-segmented'));
-
-		filters.setAttribute('role', 'group');
-		filters.setAttribute('aria-label', localize('actionPlatform.mc.liveFilters', "Filter output"));
-
-		for (const filter of LIVE_FILTERS) {
-			const chip = button(filters, `.ap-td-segment${filter === this.liveFilter ? '.active' : ''}`, liveFilterLabel(filter), store, () => {
-				this.liveFilter = filter;
-				this.following = true;
-				this.renderLiveToolbar(task, lane);
-				this.renderLogLines();
-			});
-
-			chip.setAttribute('aria-pressed', String(filter === this.liveFilter));
-			chip.dataset.focusKey = `filter/${filter}`;
-		}
-
-		const search = append(toolbar, $('.ap-td-search'));
-
-		search.appendChild(renderIcon(Codicon.search));
-
-		const query = append(search, $('input')) as HTMLInputElement;
-
-		query.type = 'search';
-		query.value = this.liveQuery;
-		query.placeholder = localize('actionPlatform.mc.searchOutput', "Search output");
-		query.setAttribute('aria-label', query.placeholder);
-		query.dataset.focusKey = 'search';
-		store.add(addDisposableListener(query, EventType.INPUT, () => {
-			this.liveQuery = query.value;
-			this.renderLogLines();
-		}));
-
-		const actions = append(toolbar, $('.ap-td-live-actions'));
-		const scroll = iconButton(actions, `.ap-td-toggle${this.autoScroll ? '.active' : ''}`, Codicon.arrowDown, localize('actionPlatform.mc.autoScroll', "Auto-scroll"), store, () => {
-			this.autoScroll = !this.autoScroll;
-			this.following = this.autoScroll;
-			scroll.classList.toggle('active', this.autoScroll);
-			scroll.setAttribute('aria-pressed', String(this.autoScroll));
-
-			if (this.autoScroll) {
-				view.jump.hidden = true;
-				view.log.scrollTop = view.log.scrollHeight;
-			}
-		});
-
-		scroll.setAttribute('aria-pressed', String(this.autoScroll));
-		scroll.dataset.focusKey = 'autoScroll';
-
-		const pause = iconButton(actions, `.ap-td-toggle${this.livePaused ? '.active' : ''}`, this.livePaused ? Codicon.debugContinue : Codicon.debugPause, localize('actionPlatform.mc.pauseOutput', "Pause Output"), store, () => {
-			this.livePaused = !this.livePaused;
-			this.renderLiveToolbar(task, lane);
-
-			if (!this.livePaused) {
-				this.renderLogLines();
-			}
-		});
-
-		pause.setAttribute('aria-pressed', String(this.livePaused));
-		pause.dataset.focusKey = 'pauseOutput';
-		const raw = iconButton(actions, `.ap-td-toggle${this.liveRaw ? '.active' : ''}`, Codicon.code, localize('actionPlatform.mc.rawOutput', "Raw Output"), store, () => {
-			this.liveRaw = !this.liveRaw;
-			this.renderLiveToolbar(task, lane);
-			this.renderLogLines();
-		}, false);
-
-		raw.setAttribute('aria-pressed', String(this.liveRaw));
-		raw.dataset.focusKey = 'rawOutput';
-
-		const docked = this.detailHost.element === this.detail;
-		const maximize = iconButton(actions, `.ap-td-toggle${this.logsMaximized ? '.active' : ''}${docked ? '.ap-td-hidden' : ''}`, this.logsMaximized ? Codicon.screenNormal : Codicon.screenFull, this.logsMaximized ? localize('actionPlatform.mc.restoreLogs', "Restore Layout") : localize('actionPlatform.mc.maximizeLogs', "Maximize Logs"), store, () => {
-			if (this.detailHost.element === this.detail) {
-				return;
-			}
-
-			this.logsMaximized = !this.logsMaximized;
-			this.root?.classList.toggle('ap-td-logs-max', this.logsMaximized);
-			this.renderLiveToolbar(task, lane);
-		}, false);
-
-		maximize.setAttribute('aria-pressed', String(this.logsMaximized));
-		maximize.dataset.focusKey = 'maximizeLogs';
-		iconButton(actions, '.ap-td-btn.icon.compact', Codicon.copy, localize('actionPlatform.mc.copyOutput', "Copy Output"), store, () => this.clipboardService.writeText(this.visibleEvents(lane.appId).map(event => `${new Date(event.at).toLocaleTimeString()} ${event.kind} ${redactSecrets(event.text)}`).join('\n')), false).dataset.focusKey = 'copyOutput';
-		iconButton(actions, '.ap-td-btn.icon.compact', Codicon.clearAll, localize('actionPlatform.mc.clearView', "Clear View"), store, () => {
-			this.liveClearedAt.set(lane.appId, Date.now());
-			this.renderLogLines();
-		}, false).dataset.focusKey = 'clearView';
-
-		const stop = iconButton(actions, '.ap-td-btn.compact.ap-td-live-stop', Codicon.debugStop, localize('actionPlatform.mc.stopLane', "Stop"), store, () => this.engine.stop([task.id], lane.appId));
-
-		stop.disabled = !canRunLaneAction(LaneAction.Stop, lane, this.laneContext(task, lane));
-		stop.dataset.focusKey = 'stopLane';
-		this.liveStop = stop;
-
-		focusByKey(toolbar, focusKey);
-	}
-
-	private matchesLive(event: ITaskEventRecord, appId: string): boolean {
-		const query = this.liveQuery.trim().toLowerCase();
-
-		return event.appId === appId
-			&& event.at >= (this.liveClearedAt.get(appId) ?? 0)
-			&& matchesLiveFilter(this.liveFilter, event.kind, event.text)
-			&& (!query || event.text.toLowerCase().includes(query) || event.kind.toLowerCase().includes(query));
-	}
-
-	private visibleEvents(appId: string): ITaskEventRecord[] {
-		return this.live.filter(event => this.matchesLive(event, appId));
-	}
-
-	private renderLogLines(): void {
-		const view = this.liveView;
-
-		if (!view || !this.selectedApp) {
-			return;
-		}
-
-		const events = this.visibleEvents(this.selectedApp);
-
-		this.disposeLogMarkdown();
-		clearNode(view.log);
-		this.unseen = 0;
-
-		if (!events.length) {
-			append(view.log, $('.ap-td-log-empty')).textContent = localize('actionPlatform.mc.noOutputYet', "No output yet.");
-		}
-
-		for (const event of events.slice(-LOG_LINES)) {
-			this.appendLogLine(view.log, event);
-		}
-
-		if (this.following) {
-			view.log.scrollTop = view.log.scrollHeight;
-			view.jump.hidden = true;
-		}
-	}
-
-	private appendLogLine(log: HTMLElement, event: ITaskEventRecord): void {
-		const line = append(log, $(`.ap-td-log-line.ap-mc-log-line.${event.kind}`));
-
-		append(line, $('span.ap-td-log-time')).textContent = new Date(event.at).toLocaleTimeString();
-
-		const icon = append(line, $('span.ap-td-log-icon'));
-		const body = append(line, $('.ap-td-log-text'));
-		const text = redactSecrets(event.text);
-
-		icon.appendChild(renderIcon(logIcon(event.kind)));
-		icon.title = event.kind;
-
-		if (this.liveRaw) {
-			body.textContent = text;
-			body.classList.add('ap-td-log-raw');
-
-			return;
-		}
-
-		if (event.kind === 'message' || event.kind === 'result') {
-			const split = splitContextUpdates(text);
-
-			if (split.text) {
-				const rendered = this.markdownRenderer.render(new MarkdownString(split.text));
-
-				rendered.element.classList.add('ap-td-markdown');
-				body.appendChild(rendered.element);
-				this.logMarkdown.set(line, rendered);
-			}
-
-			if (split.updates.length) {
-				const details = append(body, $('details.ap-td-log-updates'));
-
-				append(details, $('summary')).textContent = localize('actionPlatform.mc.contextUpdatesCount', "Context updates ({0})", split.updates.length);
-				append(details, $('pre')).textContent = split.updates.join('\n\n');
-			}
-
-			return;
-		}
-
-		const prefix = event.kind === 'command' ? '$ ' : '';
-
-		for (const segment of parseAnsi(`${prefix}${text}`)) {
-			const span = append(body, $('span'));
-
-			span.textContent = segment.text;
-			span.classList.add(...segment.classes);
-		}
-	}
-
-	private removeFirstLogLine(log: HTMLElement): void {
-		const first = log.firstElementChild;
-
-		if (first) {
-			this.logMarkdown.get(first)?.dispose();
-			this.logMarkdown.delete(first);
-			first.remove();
-		}
-	}
-
-	private disposeLogMarkdown(): void {
-		for (const entry of this.logMarkdown.values()) {
-			entry.dispose();
-		}
-
-		this.logMarkdown.clear();
 	}
 
 	private flushLive(): void {
@@ -1949,34 +1648,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		this.pendingLive = [];
 		this.live = [...this.live, ...events].slice(-LIVE_LIMIT);
 
-		const appId = this.selectedApp;
-		const view = this.liveView;
-
-		if (view && appId && !this.livePaused) {
-			const matching = events.filter(event => this.matchesLive(event, appId));
-
-			if (matching.length && view.log.firstElementChild?.classList.contains('ap-td-log-empty')) {
-				clearNode(view.log);
-			}
-
-			for (const event of matching) {
-				this.appendLogLine(view.log, event);
-			}
-
-			while (view.log.childElementCount > LOG_LINES) {
-				this.removeFirstLogLine(view.log);
-			}
-
-			if (matching.length) {
-				if (this.autoScroll && this.following) {
-					view.log.scrollTop = view.log.scrollHeight;
-				} else {
-					this.unseen += matching.length;
-					view.jump.hidden = false;
-					(view.jump.lastElementChild as HTMLElement).textContent = localize('actionPlatform.mc.newEvents', "{0} New Events", this.unseen);
-				}
-			}
-		}
+		this.logView?.append(events);
 
 		if (events.some(event => event.kind !== 'usage')) {
 			this.updateLastLines();
