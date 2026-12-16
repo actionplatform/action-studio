@@ -4,6 +4,9 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+- Routines redesign: searchable routine list with row actions (open, run now, edit, pause or resume, duplicate, delete), a two-column editor with a pinned footer, a searchable multi-select app picker, skills added on demand, a compact schedule with the time zone, an expandable cron expression and the next run, an autonomy segmented control, permissions that follow the autonomy level, and a layout that follows the editor width.
+
 ## [1.150.0-action.15]
 
 ### Added
