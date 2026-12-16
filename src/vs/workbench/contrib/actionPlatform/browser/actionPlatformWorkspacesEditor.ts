@@ -4,11 +4,14 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/actionPlatformWorkspaces.css';
-import { $, addDisposableListener, append, clearNode, Dimension, EventType, getActiveElement, isHTMLElement } from '../../../../base/browser/dom.js';
-import { toAction } from '../../../../base/common/actions.js';
+import { $, addDisposableListener, append, clearNode, Dimension, EventType, getActiveElement, getWindow, isHTMLElement } from '../../../../base/browser/dom.js';
+import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
+import { StandardMouseEvent } from '../../../../base/browser/mouseEvent.js';
+import { IAction, toAction } from '../../../../base/common/actions.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { fromNow } from '../../../../base/common/date.js';
+import { KeyCode } from '../../../../base/common/keyCodes.js';
 import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize, localize2 } from '../../../../nls.js';
@@ -39,19 +42,19 @@ import {
 	AppAction,
 	appAction,
 	clonedCount,
+	matchesFilter,
 	organizationRootLabel,
 	SelectionState,
 	selectionState,
 	syncProgress,
 	toggledSelection,
-	visibleApps,
 	WorkspaceFilter,
 } from '../common/actionPlatformWorkspacesPage.js';
 import { ACTION_PLATFORM_OPEN_APP_COMMAND } from './actionPlatformAppEditor.js';
 import { IActionPlatformSession } from './actionPlatformAuthenticationProvider.js';
 import { IActionPlatformBackend } from './actionPlatformBackendService.js';
 import { IActionPlatformService } from './actionPlatformService.js';
-import { IActionPlatformWorkspaces, IWorkspaceApp, IWorkspaceOrganization } from './actionPlatformWorkspaces.js';
+import { IActionPlatformWorkspaces, IWorkspaceApp, IWorkspaceOrganization, IWorkspaceProject } from './actionPlatformWorkspaces.js';
 import {
 	ACTION_PLATFORM_VIEW_CONTAINER_ID,
 	ACTION_PLATFORM_WORKSPACES_VIEW_ID,
@@ -106,6 +109,36 @@ interface ISettingRow {
 	readonly text: string;
 }
 
+const enum RowKind {
+	Project = 'project',
+	App = 'app',
+}
+
+interface IRowModel {
+	readonly kind: RowKind;
+	readonly projectId: string;
+	readonly expanded?: boolean;
+	select(): void;
+	activate(): void;
+	expand?(expanded: boolean): void;
+	menu(anchor: HTMLElement | StandardMouseEvent): void;
+}
+
+interface IPrimaryAction {
+	readonly label: string;
+	readonly title?: string;
+	readonly icon: ThemeIcon;
+	readonly disabled: boolean;
+	run(): void;
+}
+
+const statusIcons: Record<AppSyncStatus, ThemeIcon> = {
+	[AppSyncStatus.Synced]: Codicon.check,
+	[AppSyncStatus.Behind]: Codicon.arrowDown,
+	[AppSyncStatus.NotCloned]: Codicon.circleOutline,
+	[AppSyncStatus.Syncing]: ThemeIcon.modify(Codicon.sync, 'spin'),
+};
+
 export class ActionPlatformWorkspacesEditor extends EditorPane {
 
 	static readonly ID = 'workbench.editor.actionPlatformWorkspaces';
@@ -118,7 +151,13 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 	private filter = WorkspaceFilter.All;
 	private progress: { done: number; total: number } | undefined;
 	private listContainer: HTMLElement | undefined;
+	private searchInput: HTMLInputElement | undefined;
+	private readonly collapsed = new Set<string>();
+	private activeRow: string | undefined;
+	private pendingReveal: string | undefined;
 	private readonly focusTargets = new Map<string, HTMLElement>();
+	private readonly rowTargets = new Map<string, HTMLElement>();
+	private readonly rowModels = new Map<HTMLElement, IRowModel>();
 	private readonly listStore = this._register(new MutableDisposable<DisposableStore>());
 
 	constructor(
@@ -138,6 +177,8 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 
 	protected override createEditor(parent: HTMLElement): void {
 		this.root = append(parent, $('.action-platform-workspaces'));
+		this.pendingReveal = this.workspaces.focusedProjectId;
+		this._register(this.workspaces.onDidFocusProject(id => this.revealProject(id)));
 		this._register(this.workspaces.onDidChange(() => this.render()));
 		this._register(this.platform.onDidChangeSessions(() => this.loadSession()));
 		this._register(this.backend.onDidChange(() => this.render()));
@@ -160,7 +201,6 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		}
 
 		this.root.style.height = `${dimension.height}px`;
-		this.root.classList.toggle('narrow', dimension.width < 820);
 	}
 
 	override focus(): void {
@@ -188,6 +228,13 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		return this.organizations.find(o => o.organization.id === this.workspaces.selectedOrganizationId) ?? this.organizations[0];
 	}
 
+	private revealProject(id: string): void {
+		this.pendingReveal = id;
+		this.tab = PageTab.Projects;
+		this.query = '';
+		this.filter = WorkspaceFilter.All;
+	}
+
 	private render(): void {
 		if (!this.root) {
 			return;
@@ -195,11 +242,15 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 
 		const focused = getActiveElement();
 		const focusId = isHTMLElement(focused) && this.root.contains(focused) ? focused.dataset.focus : undefined;
+		const selection = focusId === 'search' && this.searchInput ? [this.searchInput.selectionStart, this.searchInput.selectionEnd] as const : undefined;
+		const scrollTop = this.root.scrollTop;
 		const store = new DisposableStore();
 
 		this.renderStore.value = store;
 		this.listContainer = undefined;
+		this.searchInput = undefined;
 		this.focusTargets.clear();
+		this.rowTargets.clear();
 		clearNode(this.root);
 		this.renderStrip(this.root);
 
@@ -212,9 +263,37 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 			this.renderMain(body, organization, store);
 		}
 
-		if (focusId) {
-			this.focusTargets.get(focusId)?.focus();
+		this.root.scrollTop = scrollTop;
+
+		if (this.pendingReveal) {
+			this.revealPending();
 		}
+
+		if (focusId) {
+			const target = this.focusTargets.get(focusId) ?? this.rowTargets.get(focusId);
+
+			target?.focus({ preventScroll: true });
+
+			const input = this.currentSearch();
+
+			if (selection && input && focusId === 'search') {
+				input.setSelectionRange(selection[0], selection[1]);
+			}
+		}
+	}
+
+	private currentSearch(): HTMLInputElement | undefined {
+		return this.searchInput;
+	}
+
+	private revealPending(): void {
+		const id = this.pendingReveal;
+
+		this.pendingReveal = undefined;
+
+		const row = id ? this.rowTargets.get(`row:p:${id}`) : undefined;
+
+		row?.scrollIntoView({ block: 'start' });
 	}
 
 	private renderStrip(container: HTMLElement): void {
@@ -224,18 +303,19 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		dot.classList.toggle('off', !this.connected);
 
 		if (this.backend.mode === 'local') {
-			append(strip, $('span')).textContent = localize('actionPlatform.ws.localMode', "Local mode, no Action Platform server");
+			append(strip, $('span.ap-ws-strip-text')).textContent = localize('actionPlatform.ws.localMode', "Local mode, no Action Platform server");
 		} else if (this.session) {
-			const who = append(strip, $('span'));
+			const who = append(strip, $('span.ap-ws-strip-text'));
 
 			who.append(localize('actionPlatform.ws.signedInAs', "Signed in as "));
 			append(who, $('b')).textContent = this.session.account.label;
-			append(strip, $('span.ap-ws-muted')).textContent = this.session.server.replace(/^https?:\/\//, '');
+			append(strip, $('span.ap-ws-strip-divider'));
+			append(strip, $('span.ap-ws-muted.ap-ws-strip-text')).textContent = this.session.server.replace(/^https?:\/\//, '');
 		} else {
-			append(strip, $('span')).textContent = localize('actionPlatform.ws.signedOut', "Not signed in");
+			append(strip, $('span.ap-ws-strip-text')).textContent = localize('actionPlatform.ws.signedOut', "Not signed in");
 		}
 
-		append(strip, $('span.ap-ws-muted.ap-ws-end')).textContent = localize('actionPlatform.ws.brand', "Action Studio · Workspaces");
+		append(strip, $('span.ap-ws-muted.ap-ws-end.ap-ws-strip-text')).textContent = localize('actionPlatform.ws.brand', "Action Studio · Workspaces");
 	}
 
 	private renderEmptyMain(container: HTMLElement, store: DisposableStore): void {
@@ -257,14 +337,13 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		}
 
 		empty.textContent = this.workspaces.loading
-			? localize('actionPlatform.ws.loading', "Loading organizations…")
+			? localize('actionPlatform.ws.loading', "Loading organizations...")
 			: this.workspaces.error ?? localize('actionPlatform.ws.noOrganizations', "No organizations are available to this account.");
 	}
 
 	private renderMain(container: HTMLElement, organization: IWorkspaceOrganization, store: DisposableStore): void {
 		const main = append(container, $('.ap-ws-main'));
 		const apps = organization.projects.flatMap(p => p.apps);
-		const keys = apps.map(app => app.key);
 		const selected = apps.filter(app => this.workspaces.isSelected(app.key));
 		const cloned = clonedCount(apps.map(app => this.pageApp(app)));
 		const header = append(main, $('.ap-ws-header'));
@@ -273,22 +352,29 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		append(title, $('.ap-ws-title')).textContent = organization.organization.name;
 		append(title, $('.ap-ws-summary')).textContent = localize('actionPlatform.ws.summary', "{0} projects · {1} apps · {2} cloned on this machine", organization.projects.length, apps.length, cloned);
 
-		const allSelected = selectionState(keys, key => this.workspaces.isSelected(key)) === SelectionState.All && keys.length > 0;
+		const actions = append(header, $('.ap-ws-header-actions'));
+		const clear = this.button(actions, '.ap-ws-btn', 'clearSelection', store, () => this.workspaces.setSelected(selected.map(app => app.key), false));
 
-		this.button(header, '.ap-ws-btn', 'selectAll', store, () => this.workspaces.setSelected(keys, !allSelected)).textContent = allSelected
-			? localize('actionPlatform.ws.clearSelection', "Clear selection")
-			: localize('actionPlatform.ws.selectAll', "Select all apps");
+		clear.textContent = localize('actionPlatform.ws.clearSelection', "Clear selection");
+		clear.disabled = !selected.length;
 
-		const sync = this.button(header, '.ap-ws-btn.primary', 'sync', store, () => this.syncApps(selected));
+		const sync = this.button(actions, '.ap-ws-btn.primary', 'sync', store, () => this.syncApps(selected));
 
 		sync.textContent = localize('actionPlatform.ws.syncSelected', "Sync {0} selected", selected.length);
 		sync.disabled = !selected.length || !!this.progress || !this.platform.supportsGit;
 
-		const openAll = this.button(header, '.ap-ws-btn', 'openAll', store, () => this.workspaces.openOrganization(organization, false));
+		const openAll = this.button(actions, '.ap-ws-btn', 'openAll', store, () => this.workspaces.openOrganization(organization, false));
 
 		openAll.textContent = localize('actionPlatform.ws.openAllProjects', "Open all projects");
 		openAll.title = localize('actionPlatform.ws.openAllProjectsTitle', "Open every cloned app of {0} in one workspace", organization.organization.name);
 		openAll.disabled = !apps.some(app => this.workspaces.isCloned(app));
+
+		if (organization.error) {
+			const error = append(main, $('.ap-ws-error'));
+
+			error.setAttribute('role', 'alert');
+			error.textContent = organization.error;
+		}
 
 		if (this.progress) {
 			const card = append(main, $('.ap-ws-progress'));
@@ -335,20 +421,30 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 
 	private renderProjects(container: HTMLElement, organization: IWorkspaceOrganization, store: DisposableStore): void {
 		const bar = append(container, $('.ap-ws-filters'));
-		const label = append(bar, $<HTMLLabelElement>('label.ap-ws-visually-hidden'));
-		const input = append(bar, $<HTMLInputElement>('input.ap-ws-search'));
+		const field = append(bar, $('.ap-ws-search-field'));
+		const label = append(field, $<HTMLLabelElement>('label.ap-ws-visually-hidden'));
+
+		append(field, $('span.codicon.codicon-search'));
+
+		const input = append(field, $<HTMLInputElement>('input.ap-ws-search'));
 
 		label.htmlFor = 'ap-ws-search';
 		label.textContent = localize('actionPlatform.ws.searchLabel', "Search apps");
 		input.id = 'ap-ws-search';
 		input.dataset.focus = 'search';
+		this.searchInput = input;
 		this.focusTargets.set('search', input);
 		input.value = this.query;
-		input.placeholder = localize('actionPlatform.ws.searchPlaceholder', "Search projects and apps");
+		input.placeholder = localize('actionPlatform.ws.searchPlaceholder', "Search projects and apps...");
 		store.add(addDisposableListener(input, EventType.INPUT, () => {
 			this.query = input.value;
 			this.renderList(organization);
 		}));
+
+		const chips = append(bar, $('.ap-ws-chips'));
+
+		chips.setAttribute('role', 'group');
+		chips.setAttribute('aria-label', localize('actionPlatform.ws.filterGroup', "Filter apps"));
 
 		const filters: [WorkspaceFilter, string][] = [
 			[WorkspaceFilter.All, localize('actionPlatform.ws.filterAll', "All")],
@@ -358,7 +454,7 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		];
 
 		for (const [filter, text] of filters) {
-			const pill = this.button(bar, `.ap-ws-filter${this.filter === filter ? '.active' : ''}`, `filter:${filter}`, store, () => {
+			const pill = this.button(chips, `.ap-ws-filter${this.filter === filter ? '.active' : ''}`, `filter:${filter}`, store, () => {
 				this.filter = filter;
 				this.render();
 			});
@@ -367,127 +463,363 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 			pill.setAttribute('aria-pressed', String(this.filter === filter));
 		}
 
-		this.listContainer = append(container, $('.ap-ws-list'));
+		const everyExpanded = organization.projects.every(project => !this.collapsed.has(project.project.id));
+		const toggle = this.button(bar, '.ap-ws-btn.ap-ws-btn-small.ap-ws-expand', 'expandAll', store, () => {
+			this.collapsed.clear();
+
+			if (everyExpanded) {
+				for (const project of organization.projects) {
+					this.collapsed.add(project.project.id);
+				}
+			}
+
+			this.render();
+		});
+
+		append(toggle, $(`span.codicon.codicon-${everyExpanded ? 'collapse-all' : 'expand-all'}`));
+		append(toggle, $('span')).textContent = everyExpanded ? localize('actionPlatform.ws.collapseAll', "Collapse all") : localize('actionPlatform.ws.expandAll', "Expand all");
+		toggle.disabled = !organization.projects.length;
+
+		this.listContainer = append(container, $('.ap-ws-table'));
+		this.listContainer.setAttribute('role', 'treegrid');
+		this.listContainer.setAttribute('aria-multiselectable', 'true');
+		this.listContainer.setAttribute('aria-label', localize('actionPlatform.ws.tableLabel', "Projects and apps"));
 		this.renderList(organization);
 	}
 
+	private repoPath(app: IWorkspaceApp): string {
+		return `${app.project.slug || app.project.name}/${app.app.name}`;
+	}
+
+	private matches(app: IWorkspaceApp, status: AppSyncStatus): boolean {
+		const needle = this.query.trim().toLowerCase();
+
+		return matchesFilter(status, this.filter) && (!needle || app.app.name.toLowerCase().includes(needle) || app.project.name.toLowerCase().includes(needle) || this.repoPath(app).toLowerCase().includes(needle));
+	}
+
 	private renderList(organization: IWorkspaceOrganization): void {
-		if (!this.listContainer) {
+		const table = this.listContainer;
+
+		if (!table) {
 			return;
 		}
 
 		const store = new DisposableStore();
-		let shown = 0;
+		const searching = !!this.query.trim();
+		const groups = organization.projects
+			.map(project => ({ project, apps: project.apps.map(app => ({ app, status: this.workspaces.status(app.key) })).filter(entry => this.matches(entry.app, entry.status)) }))
+			.filter(group => group.apps.length);
 
 		this.listStore.value = store;
-		clearNode(this.listContainer);
+		this.rowTargets.clear();
+		this.rowModels.clear();
+		clearNode(table);
 
-		for (const project of organization.projects) {
-			const apps = visibleApps(project.apps.map(app => ({ ...this.pageApp(app), app })), project.project.name, this.query, this.filter);
-
-			if (!apps.length) {
-				continue;
-			}
-
-			shown++;
-
-			const keys = apps.map(entry => entry.key);
-			const state = selectionState(keys, key => this.workspaces.isSelected(key));
-			const card = append(this.listContainer, $('.ap-ws-card'));
-			const head = append(card, $('.ap-ws-card-head'));
-			const box = this.checkbox(head, state, `project:${project.project.id}`, localize('actionPlatform.ws.selectProject', "Select all apps in {0}", project.project.name), store, () => this.workspaces.setSelected(keys, toggledSelection(state)));
-
-			box.classList.add('ap-ws-project-box');
-			append(head, $('span.ap-ws-project-name')).textContent = project.project.name;
-			append(head, $('span.ap-ws-project-meta')).textContent = [project.project.team?.name, localize('actionPlatform.ws.appCount', "{0} apps", project.apps.length)].filter(Boolean).join(' · ');
-			append(head, $('span.ap-ws-project-selected')).textContent = localize('actionPlatform.ws.selectedCount', "{0} selected", keys.filter(key => this.workspaces.isSelected(key)).length);
-
-			const openProject = this.button(head, '.ap-ws-btn.ap-ws-btn-small', `openProject:${project.project.id}`, store, () => this.workspaces.openProject(project, false));
-
-			openProject.textContent = localize('actionPlatform.ws.openProject', "Open Project");
-			openProject.title = localize('actionPlatform.ws.openProjectTitle', "Open the {0} workspace", project.project.name);
-			openProject.disabled = !project.apps.some(app => this.workspaces.isCloned(app));
-
-			const scroller = append(card, $('.ap-ws-table-scroll'));
-			const table = append(scroller, $('table.ap-ws-table'));
-			const tbody = append(table, $('tbody'));
-
-			for (const entry of apps) {
-				this.renderRow(tbody, entry.app, entry.status, store);
-			}
-		}
-
-		if (!shown) {
-			append(this.listContainer, $('.ap-ws-empty')).textContent = localize('actionPlatform.ws.noMatch', "No apps match this filter.");
-		}
-	}
-
-	private renderRow(tbody: HTMLElement, app: IWorkspaceApp, status: AppSyncStatus, store: DisposableStore): void {
-		const picked = this.workspaces.isSelected(app.key);
-		const row = append(tbody, $(`tr${picked ? '.picked' : ''}`));
-		const git = this.workspaces.git(app.key);
-		const last = this.workspaces.lastSync(app.key);
-
-		this.checkbox(append(row, $('td.ap-ws-cell-box')), picked ? SelectionState.All : SelectionState.None, `app:${app.key}`, localize('actionPlatform.ws.selectApp', "Select {0}", app.app.name), store, () => this.workspaces.setSelected([app.key], !picked));
-
-		const name = append(row, $('td.ap-ws-cell-name'));
-
-		append(name, $('.ap-ws-app-name')).textContent = app.app.name;
-		append(name, $('.ap-ws-app-repo.ap-ws-mono')).textContent = `${app.project.slug || app.project.name}/${app.app.name}`;
-		append(row, $('td.ap-ws-cell-branch.ap-ws-mono')).textContent = git?.branch ?? '—';
-		append(append(row, $('td')), $(`span.ap-ws-badge.${status}`)).textContent = status === AppSyncStatus.Syncing ? localize('actionPlatform.ws.statusSyncing', "Syncing…") : statusLabel(status);
-		append(row, $('td.ap-ws-cell-when')).textContent = last ? fromNow(last, true) : localize('actionPlatform.ws.never', "Never");
-
-		const actions = append(append(row, $('td.ap-ws-cell-action')), $('.ap-ws-actions'));
-		const details = this.button(actions, '.ap-ws-icon-btn', `details:${app.key}`, store, () => this.commandService.executeCommand(ACTION_PLATFORM_OPEN_APP_COMMAND, app.key));
-
-		details.setAttribute('aria-label', localize('actionPlatform.ws.details', "Details of {0}: pipelines, deployments, releases and context", app.app.name));
-		details.title = localize('actionPlatform.ws.detailsTitle', "Details");
-		details.textContent = localize('actionPlatform.ws.detailsLabel', "Details");
-		this.renderAction(actions, app, status, store);
-	}
-
-	private renderAction(container: HTMLElement, app: IWorkspaceApp, status: AppSyncStatus, store: DisposableStore): void {
-		const action = appAction(status);
-		const arg = { $treeViewId: ACTION_PLATFORM_WORKSPACES_VIEW_ID, $treeItemHandle: appHandle(app) };
-
-		if (action === AppAction.Open) {
-			const split = append(container, $('.ap-ws-split'));
-			const multiRoot = this.configurationService.getValue<boolean>(ActionPlatformWorkspaceSettings.MultiRoot) !== false;
-			const main = this.button(split, '.ap-ws-action', `action:${app.key}`, store, () => this.commandService.executeCommand(ActionPlatformWorkspaceCommands.Open, arg));
-			const more = this.button(split, '.ap-ws-action.ap-ws-more', `more:${app.key}`, store, () => this.contextMenuService.showContextMenu({
-				getAnchor: () => more,
-				getActions: () => [
-					toAction({ id: ActionPlatformWorkspaceCommands.Open, label: localize('actionPlatform.ws.openProjectWorkspace', "Open Project Workspace"), run: () => this.commandService.executeCommand(ActionPlatformWorkspaceCommands.Open, arg) }),
-					toAction({ id: ActionPlatformWorkspaceCommands.OpenInNewWindow, label: localize('actionPlatform.ws.openInNewWindow', "Open in New Window"), run: () => this.commandService.executeCommand(ActionPlatformWorkspaceCommands.OpenInNewWindow, arg) }),
-				]
-			}));
-
-			main.textContent = localize('actionPlatform.ws.open', "Open");
-			main.title = multiRoot ? localize('actionPlatform.ws.openProjectWorkspace', "Open Project Workspace") : localize('actionPlatform.ws.openHere', "Open in This Window");
-			more.setAttribute('aria-label', localize('actionPlatform.ws.moreOpen', "More ways to open {0}", app.app.name));
-			more.setAttribute('aria-haspopup', 'menu');
-			append(more, $('span.codicon.codicon-chevron-down'));
+		if (!groups.length) {
+			append(table, $('.ap-ws-empty')).textContent = localize('actionPlatform.ws.noMatch', "No apps match this filter.");
 
 			return;
 		}
 
-		const button = this.button(container, '.ap-ws-action', `action:${app.key}`, store, () => {
-			if (action === AppAction.Clone) {
-				this.workspaces.clone(app);
-			} else if (action === AppAction.Pull) {
-				this.workspaces.pull([app]);
+		this.renderHead(table, groups.flatMap(group => group.apps.map(entry => entry.app.key)), organization, store);
+
+		for (const group of groups) {
+			const expanded = searching || !this.collapsed.has(group.project.project.id);
+			const section = append(table, $('.ap-ws-group'));
+
+			section.setAttribute('role', 'rowgroup');
+			this.renderProjectRow(section, group.project, group.apps.map(entry => entry.app.key), expanded, store);
+
+			if (expanded) {
+				for (const entry of group.apps) {
+					this.renderRow(section, entry.app, entry.status, store);
+				}
 			}
+		}
+
+		const rows = [...this.rowTargets.values()];
+		const active = rows.find(row => row.dataset.focus === this.activeRow) ?? rows[0];
+
+		if (active) {
+			active.tabIndex = 0;
+		}
+
+		store.add(addDisposableListener(table, EventType.FOCUS_IN, e => {
+			const row = isHTMLElement(e.target) ? e.target.closest<HTMLElement>('.ap-ws-row[data-row]') : null;
+
+			if (row && row !== active) {
+				for (const other of rows) {
+					other.tabIndex = other === row ? 0 : -1;
+				}
+			}
+
+			this.activeRow = row?.dataset.focus ?? this.activeRow;
+		}));
+		store.add(addDisposableListener(table, EventType.KEY_DOWN, e => this.onKeyDown(new StandardKeyboardEvent(e), rows)));
+		store.add(addDisposableListener(table, EventType.CONTEXT_MENU, e => {
+			const row = isHTMLElement(e.target) ? e.target.closest<HTMLElement>('.ap-ws-row[data-row]') : null;
+			const model = row ? this.rowModels.get(row) : undefined;
+
+			if (model) {
+				e.preventDefault();
+				model.menu(new StandardMouseEvent(getWindow(table), e));
+			}
+		}));
+	}
+
+	private onKeyDown(event: StandardKeyboardEvent, rows: readonly HTMLElement[]): void {
+		const target = event.target;
+		const row = target.closest<HTMLElement>('.ap-ws-row[data-row]');
+		const model = row ? this.rowModels.get(row) : undefined;
+
+		if (!row || !model) {
+			return;
+		}
+
+		const index = rows.indexOf(row);
+		const move = (to: number) => {
+			rows[Math.max(0, Math.min(rows.length - 1, to))]?.focus();
+			event.preventDefault();
+		};
+
+		switch (event.keyCode) {
+			case KeyCode.DownArrow: return move(index + 1);
+			case KeyCode.UpArrow: return move(index - 1);
+			case KeyCode.Home: return move(0);
+			case KeyCode.End: return move(rows.length - 1);
+			case KeyCode.RightArrow:
+				if (model.kind === RowKind.Project && model.expanded === false) {
+					model.expand?.(true);
+				} else {
+					move(index + 1);
+				}
+
+				event.preventDefault();
+
+				return;
+			case KeyCode.LeftArrow:
+				if (model.kind === RowKind.Project && model.expanded) {
+					model.expand?.(false);
+				} else if (model.kind === RowKind.App) {
+					move(rows.findIndex(candidate => this.rowModels.get(candidate)?.kind === RowKind.Project && this.rowModels.get(candidate)?.projectId === model.projectId));
+				}
+
+				event.preventDefault();
+
+				return;
+		}
+
+		if (target !== row) {
+			return;
+		}
+
+		if (event.keyCode === KeyCode.Space) {
+			event.preventDefault();
+			model.select();
+		} else if (event.keyCode === KeyCode.Enter) {
+			event.preventDefault();
+			model.activate();
+		} else if (event.keyCode === KeyCode.ContextMenu || (event.shiftKey && event.keyCode === KeyCode.F10)) {
+			event.preventDefault();
+			model.menu(row);
+		}
+	}
+
+	private renderHead(table: HTMLElement, keys: readonly string[], organization: IWorkspaceOrganization, store: DisposableStore): void {
+		const head = append(table, $('.ap-ws-row.ap-ws-head'));
+		const state = selectionState(keys, key => this.workspaces.isSelected(key));
+		const selected = organization.projects.flatMap(project => project.apps).filter(app => this.workspaces.isSelected(app.key)).length;
+
+		head.setAttribute('role', 'row');
+		this.checkbox(append(head, $('.ap-ws-cell.ap-ws-cell-box')), state, 'selectAll', localize('actionPlatform.ws.selectAllApps', "Select all apps"), store, () => this.workspaces.setSelected(keys, toggledSelection(state)));
+		this.columnHeader(append(head, $('.ap-ws-cell.ap-ws-col-app'))).textContent = localize('actionPlatform.ws.colApp', "App");
+		this.columnHeader(append(head, $('.ap-ws-cell.ap-ws-col-branch'))).textContent = localize('actionPlatform.ws.colBranch', "Branch");
+		this.columnHeader(append(head, $('.ap-ws-cell.ap-ws-col-status'))).textContent = localize('actionPlatform.ws.colStatus', "Status");
+		this.columnHeader(append(head, $('.ap-ws-cell.ap-ws-col-when'))).textContent = localize('actionPlatform.ws.colLastSync', "Last sync");
+		this.columnHeader(append(head, $('.ap-ws-cell.ap-ws-col-actions'))).textContent = selected ? localize('actionPlatform.ws.selectedTotal', "{0} selected", selected) : '';
+
+	}
+
+	private columnHeader(cell: HTMLElement): HTMLElement {
+		cell.setAttribute('role', 'columnheader');
+
+		return cell;
+	}
+
+	private registerRow(row: HTMLElement, focusId: string, model: IRowModel, store: DisposableStore): void {
+		row.dataset.row = model.kind;
+		row.dataset.focus = focusId;
+		row.tabIndex = -1;
+		this.rowTargets.set(focusId, row);
+		this.rowModels.set(row, model);
+	}
+
+	private renderProjectRow(section: HTMLElement, project: IWorkspaceProject, keys: readonly string[], expanded: boolean, store: DisposableStore): void {
+		const id = project.project.id;
+		const state = selectionState(keys, key => this.workspaces.isSelected(key));
+		const row = append(section, $('.ap-ws-row.ap-ws-project-row'));
+		const expand = (value: boolean) => {
+			if (value) {
+				this.collapsed.delete(id);
+			} else {
+				this.collapsed.add(id);
+			}
+
+			this.render();
+		};
+		const arg = (newWindow: boolean) => () => this.workspaces.openProject(project, newWindow);
+		const hasCloned = project.apps.some(app => this.workspaces.isCloned(app));
+		const menu = (anchor: HTMLElement | StandardMouseEvent) => this.contextMenuService.showContextMenu({
+			getAnchor: () => anchor,
+			getActions: () => [
+				toAction({ id: 'actionPlatform.ws.project.open', label: localize('actionPlatform.ws.openProject', "Open Project"), enabled: hasCloned, run: arg(false) }),
+				toAction({ id: 'actionPlatform.ws.project.openNewWindow', label: localize('actionPlatform.ws.openInNewWindow', "Open in New Window"), enabled: hasCloned, run: arg(true) }),
+				toAction({ id: 'actionPlatform.ws.project.select', label: state === SelectionState.All ? localize('actionPlatform.ws.deselectProject', "Deselect All Apps") : localize('actionPlatform.ws.selectProjectApps', "Select All Apps"), run: () => this.workspaces.setSelected(keys, toggledSelection(state)) }),
+				toAction({ id: 'actionPlatform.ws.project.toggle', label: expanded ? localize('actionPlatform.ws.collapse', "Collapse") : localize('actionPlatform.ws.expand', "Expand"), run: () => expand(!expanded) }),
+			]
 		});
 
-		button.textContent = action === AppAction.Clone
-			? localize('actionPlatform.ws.clone', "Clone")
-			: action === AppAction.Pull ? localize('actionPlatform.ws.pull', "Pull") : '…';
-		button.disabled = action === AppAction.Busy || !this.platform.supportsGit;
+		row.setAttribute('role', 'row');
+		row.setAttribute('aria-level', '1');
+		row.setAttribute('aria-expanded', String(expanded));
+		row.classList.toggle('ap-ws-focused', this.workspaces.focusedProjectId === id);
+		this.registerRow(row, `row:p:${id}`, { kind: RowKind.Project, projectId: id, expanded, select: () => this.workspaces.setSelected(keys, toggledSelection(state)), activate: () => expand(!expanded), expand, menu }, store);
+		store.add(addDisposableListener(row, EventType.CLICK, () => expand(!expanded)));
 
-		if (action === AppAction.Busy) {
-			button.setAttribute('aria-label', localize('actionPlatform.ws.busy', "Syncing {0}", app.app.name));
+		const box = this.checkbox(append(row, $('.ap-ws-cell.ap-ws-cell-box')), state, `project:${id}`, localize('actionPlatform.ws.selectProject', "Select all apps in {0}", project.project.name), store, () => this.workspaces.setSelected(keys, toggledSelection(state)));
+
+		box.tabIndex = -1;
+
+		const main = append(row, $('.ap-ws-cell.ap-ws-project-main'));
+
+		append(main, $(`span.ap-ws-chevron.codicon.codicon-chevron-${expanded ? 'down' : 'right'}`));
+		append(main, $('span.ap-ws-project-icon.codicon.codicon-folder'));
+		append(main, $('span.ap-ws-project-name')).textContent = project.project.name;
+		append(main, $('span.ap-ws-project-meta')).textContent = [project.project.team?.name, localize('actionPlatform.ws.appCount', "{0} apps", project.apps.length)].filter(Boolean).join(' · ');
+
+		const actions = append(row, $('.ap-ws-cell.ap-ws-col-actions'));
+		const open = this.button(actions, '.ap-ws-btn.ap-ws-btn-small', `openProject:${id}`, store, arg(false));
+
+		append(open, $('span.codicon.codicon-folder-opened'));
+		append(open, $('span.ap-ws-btn-label')).textContent = localize('actionPlatform.ws.openProjectShort', "Open");
+		open.title = localize('actionPlatform.ws.openProjectTitle', "Open the {0} workspace", project.project.name);
+		open.disabled = !hasCloned;
+		open.tabIndex = -1;
+		this.moreButton(actions, `projectMore:${id}`, localize('actionPlatform.ws.moreProject', "More actions for {0}", project.project.name), store, menu);
+	}
+
+	private renderRow(section: HTMLElement, app: IWorkspaceApp, status: AppSyncStatus, store: DisposableStore): void {
+		const picked = this.workspaces.isSelected(app.key);
+		const row = append(section, $(`.ap-ws-row.ap-ws-app-row${picked ? '.picked' : ''}${status === AppSyncStatus.Syncing ? '.syncing' : ''}`));
+		const git = this.workspaces.git(app.key);
+		const last = this.workspaces.lastSync(app.key);
+		const primary = this.primary(app, status);
+		const details = () => this.commandService.executeCommand(ACTION_PLATFORM_OPEN_APP_COMMAND, app.key);
+		const menu = (anchor: HTMLElement | StandardMouseEvent) => this.contextMenuService.showContextMenu({ getAnchor: () => anchor, getActions: () => this.appMenu(app, status, primary, details) });
+		const select = () => this.workspaces.setSelected([app.key], !picked);
+
+		row.setAttribute('role', 'row');
+		row.setAttribute('aria-level', '2');
+		row.setAttribute('aria-selected', String(picked));
+		this.registerRow(row, `row:a:${app.key}`, { kind: RowKind.App, projectId: app.project.id, select, activate: () => primary.disabled ? undefined : primary.run(), menu }, store);
+
+		const box = this.checkbox(append(row, $('.ap-ws-cell.ap-ws-cell-box')), picked ? SelectionState.All : SelectionState.None, `app:${app.key}`, localize('actionPlatform.ws.selectApp', "Select {0}", app.app.name), store, select);
+
+		box.tabIndex = -1;
+
+		const name = append(row, $('.ap-ws-cell.ap-ws-cell-name'));
+
+		append(name, $('span.ap-ws-app-icon.codicon.codicon-package'));
+
+		const text = append(name, $('.ap-ws-name-text'));
+		const link = this.button(text, '.ap-ws-app-name', `details:${app.key}`, store, details);
+
+		link.textContent = app.app.name;
+		link.title = localize('actionPlatform.ws.details', "Details of {0}: pipelines, deployments, releases and context", app.app.name);
+		link.tabIndex = -1;
+		append(text, $('.ap-ws-app-repo.ap-ws-mono')).textContent = this.repoPath(app);
+
+		const branch = append(row, $('.ap-ws-cell.ap-ws-col-branch.ap-ws-mono'));
+
+		branch.textContent = git?.branch ?? '-';
+		branch.title = git?.branch ?? '';
+
+		const badge = append(append(row, $('.ap-ws-cell.ap-ws-col-status')), $(`span.ap-ws-badge.${status}`));
+
+		this.icon(badge, statusIcons[status]);
+		append(badge, $('span.ap-ws-badge-label')).textContent = status === AppSyncStatus.Syncing ? localize('actionPlatform.ws.statusSyncing', "Syncing...") : statusLabel(status);
+		append(row, $('.ap-ws-cell.ap-ws-col-when')).textContent = last ? fromNow(last, true) : localize('actionPlatform.ws.never', "Never");
+
+		const actions = append(row, $('.ap-ws-cell.ap-ws-col-actions'));
+		const action = this.button(actions, '.ap-ws-action', `action:${app.key}`, store, () => primary.run());
+
+		this.icon(action, primary.icon);
+		append(action, $('span.ap-ws-btn-label')).textContent = primary.label;
+		action.disabled = primary.disabled;
+		action.title = primary.title ?? '';
+		action.tabIndex = -1;
+		this.moreButton(actions, `more:${app.key}`, localize('actionPlatform.ws.moreApp', "More actions for {0}", app.app.name), store, menu);
+	}
+
+	private icon(container: HTMLElement, icon: ThemeIcon): void {
+		append(container, $('span')).className = ThemeIcon.asClassName(icon);
+	}
+
+	private moreButton(container: HTMLElement, focusId: string, label: string, store: DisposableStore, menu: (anchor: HTMLElement) => void): void {
+		const more = this.button(container, '.ap-ws-icon-btn', focusId, store, () => menu(more));
+
+		more.setAttribute('aria-label', label);
+		more.setAttribute('aria-haspopup', 'menu');
+		more.title = label;
+		more.tabIndex = -1;
+		append(more, $('span.codicon.codicon-ellipsis'));
+	}
+
+	private primary(app: IWorkspaceApp, status: AppSyncStatus): IPrimaryAction {
+		const action = appAction(status);
+		const git = this.platform.supportsGit;
+		const arg = { $treeViewId: ACTION_PLATFORM_WORKSPACES_VIEW_ID, $treeItemHandle: appHandle(app) };
+
+		switch (action) {
+			case AppAction.Open: {
+				const multiRoot = this.configurationService.getValue<boolean>(ActionPlatformWorkspaceSettings.MultiRoot) !== false;
+
+				return {
+					label: localize('actionPlatform.ws.open', "Open"),
+					title: multiRoot ? localize('actionPlatform.ws.openProjectWorkspace', "Open Project Workspace") : localize('actionPlatform.ws.openHere', "Open in This Window"),
+					icon: Codicon.linkExternal,
+					disabled: false,
+					run: () => this.commandService.executeCommand(ActionPlatformWorkspaceCommands.Open, arg)
+				};
+			}
+			case AppAction.Pull:
+				return { label: localize('actionPlatform.ws.pull', "Pull"), icon: Codicon.cloudDownload, disabled: !git, run: () => this.workspaces.pull([app]) };
+			case AppAction.Clone:
+				return { label: localize('actionPlatform.ws.clone', "Clone"), icon: Codicon.repoClone, disabled: !git, run: () => this.workspaces.clone(app) };
+			case AppAction.Busy:
+				return { label: localize('actionPlatform.ws.busy', "Syncing {0}", app.app.name), icon: ThemeIcon.modify(Codicon.sync, 'spin'), disabled: true, run: () => undefined };
 		}
+	}
+
+	private appMenu(app: IWorkspaceApp, status: AppSyncStatus, primary: IPrimaryAction, details: () => void): IAction[] {
+		const arg = { $treeViewId: ACTION_PLATFORM_WORKSPACES_VIEW_ID, $treeItemHandle: appHandle(app) };
+		const cloned = status === AppSyncStatus.Synced || status === AppSyncStatus.Behind;
+		const actions: IAction[] = [];
+
+		if (cloned) {
+			actions.push(
+				toAction({ id: ActionPlatformWorkspaceCommands.Open, label: localize('actionPlatform.ws.openProjectWorkspace', "Open Project Workspace"), run: () => this.commandService.executeCommand(ActionPlatformWorkspaceCommands.Open, arg) }),
+				toAction({ id: ActionPlatformWorkspaceCommands.OpenInNewWindow, label: localize('actionPlatform.ws.openInNewWindow', "Open in New Window"), run: () => this.commandService.executeCommand(ActionPlatformWorkspaceCommands.OpenInNewWindow, arg) }),
+			);
+		}
+
+		if (appAction(status) === AppAction.Pull || appAction(status) === AppAction.Clone) {
+			actions.push(toAction({ id: 'actionPlatform.ws.app.primary', label: primary.label, enabled: !primary.disabled, run: () => primary.run() }));
+		}
+
+		actions.push(toAction({ id: 'actionPlatform.ws.app.details', label: localize('actionPlatform.ws.detailsLabel', "Details"), run: details }));
+
+		return actions;
 	}
 
 	private renderSettings(container: HTMLElement, organization: IWorkspaceOrganization, store: DisposableStore): void {
@@ -547,7 +879,10 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		box.setAttribute('role', 'checkbox');
 		box.setAttribute('aria-checked', state === SelectionState.All ? 'true' : state === SelectionState.Some ? 'mixed' : 'false');
 		box.setAttribute('aria-label', label);
-		box.textContent = state === SelectionState.All ? '✓' : state === SelectionState.Some ? '–' : '';
+
+		if (state !== SelectionState.None) {
+			append(box, $(`span.codicon.codicon-${state === SelectionState.All ? 'check' : 'remove'}`));
+		}
 
 		return box;
 	}
@@ -558,7 +893,10 @@ export class ActionPlatformWorkspacesEditor extends EditorPane {
 		button.type = 'button';
 		button.dataset.focus = focusId;
 		this.focusTargets.set(focusId, button);
-		store.add(addDisposableListener(button, EventType.CLICK, () => run()));
+		store.add(addDisposableListener(button, EventType.CLICK, e => {
+			e.stopPropagation();
+			run();
+		}));
 
 		return button;
 	}
