@@ -50,6 +50,8 @@ export interface IActionPlatformRoutines {
 	update(id: string, change: (routine: IRoutine) => IRoutine): Promise<IRoutine>;
 	recordRun(id: string, run: IRoutineRun): Promise<void>;
 	archive(id: string): Promise<void>;
+	duplicate(id: string): Promise<IRoutine>;
+	remove(id: string): Promise<void>;
 	library(): readonly ISavedSkill[];
 	saveSkill(skill: Omit<ISavedSkill, 'updatedAt'>): Promise<void>;
 	deleteSkill(name: string): Promise<void>;
@@ -231,6 +233,25 @@ export class ActionPlatformRoutinesService extends Disposable implements IAction
 
 	async archive(id: string): Promise<void> {
 		await this.update(id, routine => ({ ...routine, archived: true, active: false }));
+	}
+
+	async duplicate(id: string): Promise<IRoutine> {
+		const source = this.byId.get(id);
+
+		if (!source) {
+			throw new Error(localize('actionPlatform.routines.notFound', "Routine {0} was not found.", id));
+		}
+
+		return this.create({ ...source, name: localize('actionPlatform.routines.copyName', "{0} (copy)", source.name), active: false });
+	}
+
+	async remove(id: string): Promise<void> {
+		await this.ready;
+		await (this.writes.get(id) ?? Promise.resolve()).catch(() => undefined);
+		this.byId.delete(id);
+		await this.fileService.del(joinPath(this.folder, `${id}.json`)).catch(() => undefined);
+		await this.fileService.del(joinPath(this.folder, `${id}.json.bak`)).catch(() => undefined);
+		this._onDidChange.fire();
 	}
 
 	private async write(routine: IRoutine): Promise<void> {
