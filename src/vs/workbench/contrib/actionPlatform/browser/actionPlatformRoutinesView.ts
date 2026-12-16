@@ -4,14 +4,20 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/actionPlatformRoutines.css';
-import { $, addDisposableListener, append, clearNode, EventType } from '../../../../base/browser/dom.js';
+import { $, addDisposableListener, append, clearNode, EventType, getWindow } from '../../../../base/browser/dom.js';
+import { StandardMouseEvent } from '../../../../base/browser/mouseEvent.js';
+import { IAction, Separator, toAction } from '../../../../base/common/actions.js';
 import { Codicon } from '../../../../base/common/codicons.js';
+import { toErrorMessage } from '../../../../base/common/errorMessage.js';
+import { ThemeIcon } from '../../../../base/common/themables.js';
 import { DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { ContextKeyExpr, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
+import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
@@ -27,9 +33,11 @@ import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase 
 import { Extensions as ViewExtensions, IViewContainersRegistry, IViewDescriptorService, IViewsRegistry, ViewContainerLocation } from '../../../common/views.js';
 import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
-import { RoutineFilter, routineMatchesFilter, routineStatus, ROUTINE_FILTERS } from '../common/actionPlatformRoutines.js';
-import { filterLabel, nextRunLabel, scheduleLabel } from './actionPlatformRoutineParts.js';
+import { IRoutine, RoutineFilter, routineMatchesFilter, routineSearchMatches, RoutineStatus, routineStatus, ROUTINE_FILTERS } from '../common/actionPlatformRoutines.js';
+import { button } from './actionPlatformMissionControlParts.js';
+import { filterLabel, nextRunLabel, scheduleLabel, statusIcon, statusLabel } from './actionPlatformRoutineParts.js';
 import { ActionPlatformRoutineInput, ACTION_PLATFORM_OPEN_ROUTINE_COMMAND } from './actionPlatformRoutinesEditor.js';
+import { IActionPlatformRoutineRunner } from './actionPlatformRoutineRunner.js';
 import { IActionPlatformRoutines } from './actionPlatformRoutinesService.js';
 import { IActionPlatformTasksService } from './actionPlatformTasksService.js';
 
@@ -44,6 +52,7 @@ class RoutinesPane extends ViewPane {
 	private list: HTMLElement | undefined;
 	private chips: HTMLElement | undefined;
 	private filter: RoutineFilter = 'all';
+	private query = '';
 	private readonly renderStore = this._register(new MutableDisposable<DisposableStore>());
 
 	constructor(
@@ -60,6 +69,11 @@ class RoutinesPane extends ViewPane {
 		@IActionPlatformRoutines private readonly routines: IActionPlatformRoutines,
 		@IActionPlatformTasksService private readonly tasks: IActionPlatformTasksService,
 		@IEditorService private readonly editorService: IEditorService,
+		@IActionPlatformRoutineRunner private readonly runner: IActionPlatformRoutineRunner,
+		@IDialogService private readonly dialogService: IDialogService,
+		@INotificationService private readonly notificationService: INotificationService,
+		@IContextMenuService private readonly menuService: IContextMenuService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 	}
@@ -69,7 +83,16 @@ class RoutinesPane extends ViewPane {
 
 		const root = append(container, $('.ap-rt.ap-rt-side'));
 
-		append(root, $('.ap-rt-intro')).textContent = localize('actionPlatform.routines.intro', "Scheduled prompts. Each run is a task that decides, implements and reports on its own.");
+		append(root, $('.ap-rt-intro')).textContent = localize('actionPlatform.routines.intro', "Schedule agents to work across your apps.");
+
+		const search = append(append(root, $('.ap-rt-search-box')), $('input')) as HTMLInputElement;
+
+		search.placeholder = localize('actionPlatform.routines.search', "Search routines...");
+		search.setAttribute('aria-label', search.placeholder);
+		this._register(addDisposableListener(search, EventType.INPUT, () => {
+			this.query = search.value;
+			this.refresh();
+		}));
 		this.chips = append(root, $('.ap-rt-chips'));
 		this.list = append(root, $('.ap-rt-list'));
 		this.list.setAttribute('role', 'listbox');
@@ -111,24 +134,82 @@ class RoutinesPane extends ViewPane {
 			}));
 		}
 
-		const shown = all.filter(entry => routineMatchesFilter(entry.status, this.filter));
+		const shown = all.filter(entry => routineMatchesFilter(entry.status, this.filter) && routineSearchMatches(entry.routine, this.query));
 
 		if (!shown.length) {
-			append(list, $('.ap-rt-empty')).textContent = all.length ? localize('actionPlatform.routines.noMatch', "No routines in this filter.") : localize('actionPlatform.routines.none', "No routines yet. Use New Routine to schedule your first.");
+			if (all.length) {
+				append(list, $('.ap-rt-empty')).textContent = localize('actionPlatform.routines.noMatch', "No routines match.");
+			} else {
+				const empty = append(list, $('.ap-rt-empty-state'));
+
+				append(empty, $(`span.ap-rt-empty-icon${ThemeIcon.asCSSSelector(Codicon.clock)}`)).setAttribute('aria-hidden', 'true');
+				append(empty, $('.ap-rt-empty-title')).textContent = localize('actionPlatform.routines.noneTitle', "No routines yet");
+				append(empty, $('.ap-rt-hint')).textContent = localize('actionPlatform.routines.noneHint', "Schedule an agent to check, decide and act on a timer.");
+				button(empty, '.ap-rt-btn.primary', localize('actionPlatform.routines.newButton', "New Routine"), store, () => this.commandService.executeCommand(ACTION_PLATFORM_OPEN_ROUTINE_COMMAND, 'new'));
+			}
 		}
 
 		for (const { routine, status } of shown) {
-			const row = append(list, $(`button.ap-rt-row${routine.id === active ? '.selected' : ''}`)) as HTMLButtonElement;
-			const head = append(row, $('.ap-rt-row-head'));
+			const row = append(list, $(`.ap-rt-row${routine.id === active ? '.selected' : ''}`));
+			const open = append(row, $('button.ap-rt-row-main')) as HTMLButtonElement;
+			const head = append(open, $('.ap-rt-row-head'));
 
-			append(head, $(`span.ap-rt-dot.${status}`));
+			append(head, $(`span.ap-rt-status.${status}${ThemeIcon.asCSSSelector(statusIcon(status))}`)).setAttribute('aria-hidden', 'true');
 			append(head, $('span.ap-rt-row-title')).textContent = routine.name;
-			append(row, $('.ap-rt-row-meta')).textContent = `${scheduleLabel(routine.cron)} · ${nextRunLabel(routine, status)}`;
-			append(row, $('.ap-rt-row-meta')).textContent = routine.appKeys.map(key => key.split('/').pop()).join(', ');
-			row.setAttribute('role', 'option');
-			row.setAttribute('aria-selected', String(routine.id === active));
-			store.add(addDisposableListener(row, EventType.CLICK, () => this.editorService.openEditor(new ActionPlatformRoutineInput(routine.id, routine.name), { pinned: true })));
+			append(open, $('.ap-rt-row-meta')).textContent = `${scheduleLabel(routine.cron)} · ${nextRunLabel(routine, status)}`;
+			open.setAttribute('aria-label', `${routine.name}, ${statusLabel(status)}`);
+			open.setAttribute('aria-current', String(routine.id === active));
+			store.add(addDisposableListener(open, EventType.CLICK, () => this.open(routine, false)));
+			store.add(addDisposableListener(row, EventType.CONTEXT_MENU, e => {
+				e.preventDefault();
+				this.showMenu(routine, status, e);
+			}));
+
+			const more = append(row, $(`button.ap-rt-icon-btn${ThemeIcon.asCSSSelector(Codicon.ellipsis)}`)) as HTMLButtonElement;
+
+			more.title = localize('actionPlatform.routines.moreActions', "More Actions");
+			more.setAttribute('aria-label', more.title);
+			store.add(addDisposableListener(more, EventType.CLICK, e => {
+				e.stopPropagation();
+				this.showMenu(routine, status, e);
+			}));
 		}
+	}
+
+	private open(routine: IRoutine, edit: boolean): Promise<unknown> {
+		return this.commandService.executeCommand(ACTION_PLATFORM_OPEN_ROUTINE_COMMAND, routine.id, edit);
+	}
+
+	private async attempt(action: () => Promise<unknown>): Promise<void> {
+		try {
+			await action();
+		} catch (err) {
+			this.notificationService.error(toErrorMessage(err));
+		}
+	}
+
+	private showMenu(routine: IRoutine, status: RoutineStatus, event: MouseEvent): void {
+		const actions: IAction[] = [
+			toAction({ id: 'actionPlatform.routines.menu.open', label: localize('actionPlatform.routines.menuOpen', "Open"), run: () => this.open(routine, false) }),
+			toAction({ id: 'actionPlatform.routines.menu.run', label: localize('actionPlatform.routines.menuRun', "Run Now"), run: () => this.attempt(() => this.runner.run(routine.id, true)) }),
+			toAction({ id: 'actionPlatform.routines.menu.edit', label: localize('actionPlatform.routines.menuEdit', "Edit"), run: () => this.open(routine, true) }),
+			toAction({ id: 'actionPlatform.routines.menu.toggle', label: status === 'paused' ? localize('actionPlatform.routines.menuResume', "Resume") : localize('actionPlatform.routines.menuPause', "Pause"), run: () => this.attempt(() => this.routines.update(routine.id, current => ({ ...current, active: !current.active }))) }),
+			toAction({ id: 'actionPlatform.routines.menu.duplicate', label: localize('actionPlatform.routines.menuDuplicate', "Duplicate"), run: () => this.attempt(() => this.routines.duplicate(routine.id)) }),
+			new Separator(),
+			toAction({
+				id: 'actionPlatform.routines.menu.delete', label: localize('actionPlatform.routines.menuDelete', "Delete"), run: () => this.attempt(async () => {
+					const { confirmed } = await this.dialogService.confirm({ message: localize('actionPlatform.routines.deleteConfirm', "Delete {0}?", routine.name), detail: localize('actionPlatform.routines.deleteDetail', "The routine and its schedule are removed. Its tasks stay in Tasks."), primaryButton: localize('actionPlatform.routines.deleteButton', "Delete") });
+
+					if (confirmed) {
+						await this.routines.remove(routine.id);
+					}
+				})
+			}),
+		];
+
+		const anchor = new StandardMouseEvent(getWindow(this.list), event);
+
+		this.menuService.showContextMenu({ getAnchor: () => anchor, getActions: () => actions });
 	}
 }
 
