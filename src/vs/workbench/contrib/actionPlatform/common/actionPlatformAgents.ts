@@ -398,7 +398,7 @@ export function claudeAllowedTools(policy: PermissionPolicy, testCommand: readon
 	}
 
 	if (policy === 'recommended') {
-		tools.push('Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(wc:*)', 'Bash(rg:*)', 'Bash(grep:*)', 'Bash(find:*)', 'Bash(npm test:*)', 'Bash(npm run test:*)', 'Bash(pnpm test:*)', 'Bash(pnpm run test:*)', 'Bash(yarn test:*)', 'Bash(pytest:*)', 'Bash(go test:*)', 'Bash(cargo test:*)', 'Bash(make test:*)', 'Bash(cut:*)', 'Bash(sort:*)', 'Bash(uniq:*)', 'Bash(pwd:*)', 'Bash(diff:*)', 'Bash(which:*)');
+		tools.push('Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(wc:*)', 'Bash(rg:*)', 'Bash(grep:*)', 'Bash(find:*)', 'Bash(npm test:*)', 'Bash(npm run test:*)', 'Bash(pnpm test:*)', 'Bash(pnpm run test:*)', 'Bash(yarn test:*)', 'Bash(pytest:*)', 'Bash(go test:*)', 'Bash(cargo test:*)', 'Bash(make test:*)', 'Bash(python -m pytest:*)', 'Bash(python3 -m pytest:*)', 'Bash(pytest:*)', 'Bash(poetry run pytest:*)', 'Bash(cut:*)', 'Bash(sort:*)', 'Bash(uniq:*)', 'Bash(pwd:*)', 'Bash(diff:*)', 'Bash(which:*)');
 	}
 
 	return tools;
