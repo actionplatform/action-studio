@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { groupTasksByInitiative, IInitiative, initiativeProgress } from './actionPlatformInitiatives.js';
+import { ROUTINE_CREATED_BY } from './actionPlatformRoutines.js';
 import { ITask, sortTasks, TaskState } from './actionPlatformTasks.js';
 
 export const enum TaskPeriod {
@@ -128,6 +129,32 @@ export function appSummary(names: readonly string[]): string {
 	}
 
 	return `${unique[0]} +${unique.length - 1}`;
+}
+
+export interface IRoutineRunLabel {
+	readonly name: string;
+	readonly time: string;
+}
+
+const ROUTINE_TITLE = /^(?<name>.+?)\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}:.*$/;
+
+/**
+ * Routine name and local run time (HH:mm) of a task a routine created, or undefined for any other task. The name comes from the routine when it still exists, otherwise from the persisted title.
+ */
+export function routineRunLabel(task: Pick<ITask, 'createdBy' | 'createdAt' | 'title'>, routineName: string | undefined): IRoutineRunLabel | undefined {
+	if (!task.createdBy.startsWith(`${ROUTINE_CREATED_BY}:`)) {
+		return undefined;
+	}
+
+	const name = routineName || ROUTINE_TITLE.exec(task.title)?.groups?.name;
+
+	if (!name) {
+		return undefined;
+	}
+
+	const date = new Date(task.createdAt);
+
+	return { name, time: `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` };
 }
 
 export type TaskListSort = 'updated' | 'created';

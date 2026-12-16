@@ -213,8 +213,14 @@
 
 .ap-tl-row.selected {
 	background: var(--vscode-list-inactiveSelectionBackground);
-	color: var(--vscode-list-inactiveSelectionForeground, inherit);
+	color: var(--vscode-list-inactiveSelectionForeground, var(--vscode-foreground));
 	border-left-color: var(--vscode-focusBorder);
+}
+
+.ap-tl-row.selected .ap-tl-apps,
+.ap-tl-row.selected .ap-tl-time {
+	color: var(--vscode-list-inactiveSelectionForeground, var(--vscode-foreground));
+	opacity: 0.8;
 }
 
 .ap-tl-row:focus,
@@ -244,6 +250,10 @@
 	color: var(--vscode-errorForeground);
 }
 
+.ap-tl-status.muted {
+	color: var(--vscode-disabledForeground, var(--ap-tl-muted));
+}
+
 .ap-tl-text {
 	flex: 1;
 	min-width: 0;
@@ -254,6 +264,18 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.ap-tl-head {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+}
+
+.ap-tl-head .ap-tl-title {
+	flex: 1;
+	min-width: 0;
 }
 
 .ap-tl-title {
@@ -274,6 +296,16 @@
 
 .ap-tl-more {
 	visibility: hidden;
+	flex: none;
+	position: absolute;
+	right: 4px;
+	top: 4px;
+	background: var(--vscode-list-hoverBackground);
+	border-radius: 4px;
+}
+
+.ap-tl-row.selected .ap-tl-more {
+	background: var(--vscode-list-inactiveSelectionBackground);
 }
 
 .ap-tl-row:hover .ap-tl-more,
