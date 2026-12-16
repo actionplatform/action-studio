@@ -122,7 +122,12 @@ export type TaskGitRequest =
 	| { readonly op: 'diffStatSince'; readonly repo: string; readonly since: 'upstream' | 'parent' }
 	| { readonly op: 'currentBranch'; readonly repo: string; readonly path: string }
 	| { readonly op: 'bundle'; readonly repo: string; readonly path: string; readonly branch: string; readonly base: string; readonly file: string }
-	| { readonly op: 'push'; readonly repo: string; readonly path: string; readonly branch: string; readonly confirmed: boolean };
+	| { readonly op: 'push'; readonly repo: string; readonly path: string; readonly branch: string; readonly confirmed: boolean }
+	| { readonly op: 'behindBase'; readonly repo: string; readonly path: string; readonly base: string }
+	| { readonly op: 'rebase'; readonly repo: string; readonly path: string; readonly base: string; readonly step: 'start' | 'continue' | 'abort' }
+	| { readonly op: 'unmerged'; readonly repo: string; readonly path: string }
+	| { readonly op: 'markers'; readonly repo: string; readonly path: string }
+	| { readonly op: 'stageAll'; readonly repo: string; readonly path: string };
 
 export interface ITaskGitCommand {
 	readonly cwd: string;
@@ -227,6 +232,16 @@ export function buildTaskGitCommand(request: TaskGitRequest): ITaskGitCommand {
 			requireConfirmed(request.confirmed);
 
 			return { cwd: requireWorktree(repo, request.path), args: ['push', '--set-upstream', 'origin', `${requireRef(request.branch)}:${requireRef(request.branch)}`] };
+		case 'behindBase':
+			return { cwd: requireWorktree(repo, request.path), args: ['rev-list', '--count', `HEAD..origin/${requireRef(request.base)}`] };
+		case 'rebase':
+			return { cwd: requireWorktree(repo, request.path), args: request.step === 'start' ? ['rebase', `origin/${requireRef(request.base)}`] : request.step === 'continue' ? ['-c', 'core.editor=true', 'rebase', '--continue'] : ['rebase', '--abort'] };
+		case 'unmerged':
+			return { cwd: requireWorktree(repo, request.path), args: ['diff', '--name-only', '--diff-filter=U'] };
+		case 'markers':
+			return { cwd: requireWorktree(repo, request.path), args: ['grep', '-l', '-E', '^(<<<<<<<|>>>>>>>) '] };
+		case 'stageAll':
+			return { cwd: requireWorktree(repo, request.path), args: ['add', '-A'] };
 		default:
 			throw new Error('Unknown git operation');
 	}

@@ -162,6 +162,21 @@ export function parseLog(output: string): ICommit[] {
 	});
 }
 
+export interface IBaseSync {
+	readonly state: 'current' | 'rebased' | 'conflict';
+	readonly files: readonly string[];
+}
+
+export function conflictPrompt(base: string, files: readonly string[]): string {
+	return [
+		`Rebasing the branch onto origin/${base} stopped on conflicts in:`,
+		...files.map(file => `- ${file}`),
+		'',
+		'These files contain conflict markers (<<<<<<<, =======, >>>>>>>). Edit each one so that it keeps the intent of both sides and remove every marker.',
+		'Do not run git commands: the engine stages the files and continues the rebase.',
+	].join('\n');
+}
+
 export interface IEngineGit {
 	fetch(repo: string, branch: string): Promise<void>;
 	branchExists(repo: string, branch: string, remote: boolean): Promise<boolean>;
@@ -174,6 +189,7 @@ export interface IEngineGit {
 	addExclude(repo: string, entry: string): Promise<void>;
 	headMessage?(path: string): Promise<string>;
 	amendHead?(path: string, message: string): Promise<void>;
+	sync?(repo: string, path: string, base: string): Promise<IBaseSync>;
 }
 
 export interface IEnginePullRequest {
@@ -1602,6 +1618,19 @@ export class TaskEngine {
 		const lane = this.lane(taskId, appId);
 		const app = this.app(taskId, appId);
 		const base = await this.baseOf(app);
+
+		if (this.ports.git.sync && !lane.stages?.some(record => record.stage === LaneStage.Push && record.status === 'done')) {
+			const synced = await this.gitCall(() => this.ports.git.sync!(app.repo, lane.worktreePath!, base));
+
+			if (synced.state === 'conflict') {
+				throw new TaskEngineError('conflict', conflictPrompt(base, synced.files));
+			}
+
+			if (synced.state === 'rebased') {
+				await this.record(taskId, appId, LaneStage.Push, { output: `Rebased onto origin/${base}` });
+			}
+		}
+
 		const commits = await this.gitCall(() => this.ports.git.log(app.repo, lane.worktreePath!, base));
 		const head = commits[0]?.sha;
 		const pushed = lane.stages?.filter(record => record.stage === LaneStage.Push && record.status === 'done').pop()?.output;

@@ -155,6 +155,48 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 					return { bundle: result.bundle, size: result.bundleSize ?? 0 };
 				},
 				addExclude: (repo, entry) => this.addExclude(repo, entry),
+				sync: async (repo, path, base) => {
+					const unmerged = async () => (await this.git({ op: 'unmerged', repo, path }, true)).stdout.split('\n').map(line => line.trim()).filter(Boolean);
+					const conflicted = await unmerged();
+
+					if (conflicted.length) {
+						const marked = (await this.git({ op: 'markers', repo, path }, true)).stdout.split('\n').map(line => line.trim());
+						const unresolved = conflicted.filter(file => marked.includes(file));
+
+						if (unresolved.length) {
+							return { state: 'conflict', files: unresolved };
+						}
+
+						await this.git({ op: 'stageAll', repo, path });
+
+						const resumed = await this.git({ op: 'rebase', repo, path, base, step: 'continue' }, true);
+						const left = resumed.ok ? [] : await unmerged();
+
+						return left.length ? { state: 'conflict', files: left } : { state: 'rebased', files: [] };
+					}
+
+					await this.git({ op: 'fetch', repo, branch: base });
+
+					if (Number((await this.git({ op: 'behindBase', repo, path, base })).stdout.trim()) === 0) {
+						return { state: 'current', files: [] };
+					}
+
+					const started = await this.git({ op: 'rebase', repo, path, base, step: 'start' }, true);
+
+					if (started.ok) {
+						return { state: 'rebased', files: [] };
+					}
+
+					const stopped = await unmerged();
+
+					if (stopped.length) {
+						return { state: 'conflict', files: stopped };
+					}
+
+					await this.git({ op: 'rebase', repo, path, base, step: 'abort' }, true);
+
+					throw new Error(started.stderr.split('\n').slice(-3).join('\n') || 'git rebase failed');
+				},
 				headMessage: async path => {
 					const result = await this.platform.runCommand({ cwd: path, argv: ['git', 'log', '-1', '--format=%B'], timeoutMs: 30_000 });
 
