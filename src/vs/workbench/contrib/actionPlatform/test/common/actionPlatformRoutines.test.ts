@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ITask, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
-import { cronFromSpec, effectivePowers, groupAppChoices, routineSearchMatches, specFromCron, buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, validateRoutine } from '../../common/actionPlatformRoutines.js';
+import { cronFromSpec, effectivePowers, groupAppChoices, routineSearchMatches, specFromCron, buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, routineProblems, validateRoutine } from '../../common/actionPlatformRoutines.js';
 
 suite('ActionPlatform routines', () => {
 
@@ -83,6 +83,14 @@ suite('ActionPlatform routines', () => {
 			validateRoutine({ ...base, skills: [{ kind: 'inline', name: 'a b', description: '', body: 'x' }] }),
 			validateRoutine({ ...base, skills: [{ kind: 'inline', name: 'ok', description: '', body: ' ' }] }),
 		], [undefined, 'name', 'prompt', undefined, 'cron', 'apps', 'skill', 'skill']);
+	});
+
+	test('validation lists every invalid field', () => {
+		assert.deepStrictEqual([
+			routineProblems({ name: 'n', prompt: 'p', cron: '0 2 * * *', appKeys: ['a'], skills: [] }),
+			routineProblems({ name: ' ', prompt: '', cron: 'x', appKeys: [], skills: [] }),
+			routineProblems({ name: 'n', prompt: '', cron: '0 2 * * *', appKeys: ['a'], skills: [{ kind: 'inline', name: 'ok', description: '', body: ' ' }] }),
+		], [[], ['name', 'prompt', 'cron', 'apps'], ['skill']]);
 	});
 
 	test('normalizing fills defaults and keeps only the latest runs', () => {

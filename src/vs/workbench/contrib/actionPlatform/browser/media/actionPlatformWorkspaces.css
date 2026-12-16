@@ -4,23 +4,27 @@
  *--------------------------------------------------------------------------------------------*/
 
 .action-platform-workspaces {
-	--ap-bg: #0d0d0d;
-	--ap-nav: #121212;
-	--ap-card: #141414;
-	--ap-picked: #171717;
-	--ap-selected: #1d1d1d;
-	--ap-border: #252525;
-	--ap-strong-border: #525252;
-	--ap-text: #f5f5f5;
-	--ap-muted: #a3a3a3;
-	--ap-faint: #737373;
-	--ap-ok: #4ade80;
-	--ap-ok-border: #1f3d2a;
-	--ap-warn: #facc15;
-	--ap-warn-border: #44391a;
-	--ap-info: #60a5fa;
-	--ap-info-border: #1e3350;
-	--ap-mono: "Geist Mono", "SF Mono", Menlo, Consolas, monospace;
+	--ap-bg: var(--vscode-editor-background);
+	--ap-nav: var(--vscode-sideBar-background, var(--vscode-editor-background));
+	--ap-card: var(--vscode-editor-background);
+	--ap-picked: var(--vscode-list-inactiveSelectionBackground);
+	--ap-hover: var(--vscode-list-hoverBackground);
+	--ap-selected: var(--vscode-list-hoverBackground);
+	--ap-border: var(--vscode-widget-border, var(--vscode-panel-border, var(--vscode-contrastBorder, rgba(128, 128, 128, 0.35))));
+	--ap-strong-border: var(--vscode-focusBorder);
+	--ap-text: var(--vscode-foreground);
+	--ap-muted: var(--vscode-descriptionForeground);
+	--ap-faint: color-mix(in srgb, var(--vscode-descriptionForeground) 75%, transparent);
+	--ap-ok: var(--vscode-testing-iconPassed, var(--vscode-charts-green));
+	--ap-ok-border: color-mix(in srgb, var(--ap-ok) 45%, transparent);
+	--ap-warn: var(--vscode-editorWarning-foreground);
+	--ap-warn-border: color-mix(in srgb, var(--ap-warn) 45%, transparent);
+	--ap-bad: var(--vscode-errorForeground);
+	--ap-info: var(--vscode-textLink-foreground);
+	--ap-info-border: color-mix(in srgb, var(--ap-info) 45%, transparent);
+	--ap-mono: var(--vscode-editor-font-family, "Geist Mono", "SF Mono", Menlo, Consolas, monospace);
+	--ap-cols: 24px minmax(0, 1fr) 120px 132px 110px 168px;
+	--ap-ease: 120ms ease;
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
@@ -28,7 +32,8 @@
 	background: var(--ap-bg);
 	color: var(--ap-text);
 	font-family: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-	font-size: 14px;
+	font-size: 13px;
+	container: ap-view / inline-size;
 }
 
 .action-platform-workspaces *,
@@ -40,10 +45,7 @@
 .action-platform-workspaces button {
 	font-family: inherit;
 	cursor: pointer;
-}
-
-.action-platform-workspaces button:hover:not(:disabled) {
-	filter: brightness(1.2);
+	transition: background-color var(--ap-ease), border-color var(--ap-ease), color var(--ap-ease);
 }
 
 .action-platform-workspaces button:disabled {
@@ -52,9 +54,10 @@
 }
 
 .action-platform-workspaces button:focus-visible,
-.action-platform-workspaces input:focus-visible {
-	outline: 2px solid var(--ap-info);
-	outline-offset: 2px;
+.action-platform-workspaces input:focus-visible,
+.action-platform-workspaces .ap-ws-row:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
 }
 
 .action-platform-workspaces .ap-ws-mono {
@@ -62,7 +65,7 @@
 }
 
 .action-platform-workspaces .ap-ws-muted {
-	color: var(--ap-faint);
+	color: var(--ap-muted);
 }
 
 .action-platform-workspaces .ap-ws-label {
@@ -90,6 +93,13 @@
 	font-size: 12px;
 	color: var(--ap-muted);
 	white-space: nowrap;
+	min-width: 0;
+}
+
+.action-platform-workspaces .ap-ws-strip-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .action-platform-workspaces .ap-ws-strip b {
@@ -97,11 +107,19 @@
 	font-weight: 500;
 }
 
+.action-platform-workspaces .ap-ws-strip-divider {
+	flex: none;
+	width: 1px;
+	height: 14px;
+	background: var(--ap-border);
+}
+
 .action-platform-workspaces .ap-ws-end {
 	margin-left: auto;
 }
 
 .action-platform-workspaces .ap-ws-dot {
+	flex: none;
 	display: inline-block;
 	width: 10px;
 	height: 10px;
@@ -115,138 +133,39 @@
 
 .action-platform-workspaces .ap-ws-body {
 	display: flex;
-	flex-wrap: wrap;
 	flex: 1;
 	min-height: 0;
-}
-
-.action-platform-workspaces .ap-ws-rail {
-	flex: 0 0 260px;
-	background: var(--ap-nav);
-	border-right: 1px solid var(--ap-border);
-	padding: 16px 12px;
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-}
-
-.action-platform-workspaces.narrow .ap-ws-rail {
-	flex-basis: 100%;
-	border-right: 0;
-	border-bottom: 1px solid var(--ap-border);
-}
-
-.action-platform-workspaces .ap-ws-rail-label {
-	padding: 0 8px 6px;
-	margin-bottom: 0;
-}
-
-.action-platform-workspaces .ap-ws-org {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	text-align: left;
-	border: 1px solid transparent;
-	background: transparent;
-	color: var(--ap-text);
-	border-radius: 7px;
-	padding: 9px 10px;
-	font-size: 14px;
-}
-
-.action-platform-workspaces .ap-ws-org.active {
-	background: var(--ap-selected);
-	border-color: var(--ap-border);
-}
-
-.action-platform-workspaces .ap-ws-initials {
-	flex: none;
-	width: 26px;
-	height: 26px;
-	border-radius: 6px;
-	background: var(--ap-selected);
-	border: 1px solid var(--ap-border);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	font-size: 12px;
-	font-weight: 600;
-	color: var(--ap-muted);
-}
-
-.action-platform-workspaces .ap-ws-org-text {
-	display: flex;
-	flex-direction: column;
-	flex: 1;
 	min-width: 0;
-}
-
-.action-platform-workspaces .ap-ws-org-name {
-	font-weight: 500;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.action-platform-workspaces .ap-ws-org-summary {
-	font-size: 12px;
-	color: var(--ap-faint);
-}
-
-.action-platform-workspaces .ap-ws-pill {
-	flex: none;
-	font-size: 11px;
-	color: var(--ap-ok);
-	border: 1px solid var(--ap-ok-border);
-	border-radius: 99px;
-	padding: 1px 7px;
-}
-
-.action-platform-workspaces .ap-ws-hint {
-	margin-top: 8px;
-	border: 1px dashed var(--ap-border);
-	border-radius: 8px;
-	padding: 12px;
-	font-size: 12px;
-	color: var(--ap-faint);
-	line-height: 1.5;
-}
-
-.action-platform-workspaces .ap-ws-root {
-	margin-top: auto;
-	font-size: 12px;
-	color: var(--ap-faint);
-	padding: 8px;
-	overflow-wrap: anywhere;
-}
-
-.action-platform-workspaces .ap-ws-root .ap-ws-mono {
-	color: var(--ap-muted);
 }
 
 .action-platform-workspaces .ap-ws-main {
-	flex: 999 1 560px;
+	flex: 1 1 auto;
 	min-width: 0;
-	padding: 24px 28px;
+	padding: 20px 28px 28px;
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: 16px;
 }
 
 .action-platform-workspaces .ap-ws-header {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
+	align-items: flex-start;
+	justify-content: space-between;
 	gap: 12px;
 }
 
 .action-platform-workspaces .ap-ws-title-block {
 	flex: 1 1 280px;
+	min-width: 0;
 }
 
 .action-platform-workspaces .ap-ws-title {
-	font-size: 20px;
+	font-size: 22px;
 	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .action-platform-workspaces .ap-ws-summary {
@@ -255,13 +174,27 @@
 	margin-top: 2px;
 }
 
+.action-platform-workspaces .ap-ws-header-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
 .action-platform-workspaces .ap-ws-btn {
-	background: var(--ap-card);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	background: transparent;
 	border: 1px solid var(--ap-border);
 	color: var(--ap-text);
 	border-radius: 6px;
-	padding: 8px 12px;
-	font-size: 14px;
+	padding: 7px 14px;
+	font-size: 13px;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-btn:hover:not(:disabled) {
+	background: var(--ap-hover);
 }
 
 .action-platform-workspaces .ap-ws-btn.ap-ws-btn-small {
@@ -273,15 +206,25 @@
 	background: var(--ap-text);
 	border-color: var(--ap-text);
 	color: var(--ap-bg);
-	padding: 8px 14px;
 	font-weight: 500;
+}
+
+.action-platform-workspaces .ap-ws-btn.primary:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--ap-text) 85%, transparent);
+}
+
+.action-platform-workspaces .ap-ws-error {
+	border: 1px solid color-mix(in srgb, var(--ap-bad) 45%, transparent);
+	color: var(--ap-bad);
+	border-radius: 6px;
+	padding: 8px 12px;
 }
 
 .action-platform-workspaces .ap-ws-progress {
 	background: var(--ap-card);
 	border: 1px solid var(--ap-border);
 	border-radius: 8px;
-	padding: 14px 16px;
+	padding: 12px 16px;
 }
 
 .action-platform-workspaces .ap-ws-progress-row {
@@ -297,16 +240,16 @@
 }
 
 .action-platform-workspaces .ap-ws-track {
-	height: 6px;
+	height: 4px;
 	background: var(--ap-selected);
 	border-radius: 99px;
 	overflow: hidden;
 }
 
 .action-platform-workspaces .ap-ws-bar {
-	height: 6px;
+	height: 4px;
 	background: var(--ap-info);
-	transition: width 0.3s ease;
+	transition: width 180ms ease;
 }
 
 .action-platform-workspaces .ap-ws-tabs {
@@ -318,10 +261,16 @@
 .action-platform-workspaces .ap-ws-tab {
 	background: none;
 	border: 0;
-	border-bottom: 2px solid transparent;
+	border-bottom: 1px solid transparent;
+	margin-bottom: -1px;
 	color: var(--ap-muted);
-	padding: 8px 12px;
-	font-size: 14px;
+	padding: 8px 14px;
+	font-size: 13px;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-tab:hover {
+	color: var(--ap-text);
 }
 
 .action-platform-workspaces .ap-ws-tab.active {
@@ -329,165 +278,298 @@
 	color: var(--ap-text);
 }
 
-.action-platform-workspaces .ap-ws-panel,
-.action-platform-workspaces .ap-ws-list {
+.action-platform-workspaces .ap-ws-panel {
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: 14px;
+	min-width: 0;
 }
 
 .action-platform-workspaces .ap-ws-filters {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 10px;
+	gap: 8px;
 	align-items: center;
 }
 
-.action-platform-workspaces .ap-ws-search {
-	flex: 1 1 220px;
+.action-platform-workspaces .ap-ws-search-field {
+	position: relative;
+	flex: 1 1 260px;
 	min-width: 0;
-	background: var(--ap-card);
-	border: 1px solid var(--ap-border);
+}
+
+.action-platform-workspaces .ap-ws-search-field .codicon {
+	position: absolute;
+	left: 10px;
+	top: 50%;
+	transform: translateY(-50%);
+	color: var(--ap-muted);
+	pointer-events: none;
+}
+
+.action-platform-workspaces .ap-ws-search {
+	width: 100%;
+	min-width: 0;
+	background: var(--vscode-input-background, var(--ap-card));
+	border: 1px solid var(--vscode-input-border, var(--ap-border));
 	border-radius: 6px;
-	color: var(--ap-text);
-	padding: 9px 12px;
+	color: var(--vscode-input-foreground, var(--ap-text));
+	padding: 7px 12px 7px 32px;
 	font-family: inherit;
-	font-size: 14px;
+	font-size: 13px;
 }
 
 .action-platform-workspaces .ap-ws-search::placeholder {
-	color: var(--ap-faint);
+	color: var(--vscode-input-placeholderForeground, var(--ap-faint));
+}
+
+.action-platform-workspaces .ap-ws-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
 }
 
 .action-platform-workspaces .ap-ws-filter {
 	background: transparent;
 	border: 1px solid var(--ap-border);
-	color: var(--ap-muted);
+	color: var(--ap-text);
 	border-radius: 99px;
-	padding: 6px 12px;
-	font-size: 13px;
+	padding: 4px 12px;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-filter:hover {
+	background: var(--ap-hover);
 }
 
 .action-platform-workspaces .ap-ws-filter.active {
-	background: var(--ap-selected);
-	border-color: var(--ap-strong-border);
-	color: var(--ap-text);
+	background: var(--ap-text);
+	border-color: var(--ap-text);
+	color: var(--ap-bg);
 }
 
-.action-platform-workspaces .ap-ws-card {
-	background: var(--ap-card);
+.action-platform-workspaces .ap-ws-expand .codicon {
+	font-size: 14px;
+}
+
+.action-platform-workspaces .ap-ws-table {
+	min-width: 0;
 	border: 1px solid var(--ap-border);
 	border-radius: 8px;
-	overflow: hidden;
+	overflow: clip;
 }
 
-.action-platform-workspaces .ap-ws-card-head {
+.action-platform-workspaces .ap-ws-row {
+	display: grid;
+	grid-template-columns: var(--ap-cols);
+	align-items: center;
+	column-gap: 8px;
+	min-height: 48px;
+	padding: 0 12px;
+	min-width: 0;
+	transition: background-color var(--ap-ease);
+}
+
+.action-platform-workspaces .ap-ws-cell {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-head {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	min-height: 40px;
+	background: var(--ap-bg);
+	border-bottom: 1px solid var(--ap-border);
+	color: var(--ap-muted);
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.action-platform-workspaces .ap-ws-head .ap-ws-col-actions {
+	text-align: right;
+}
+
+.action-platform-workspaces .ap-ws-group + .ap-ws-group {
+	border-top: 1px solid var(--ap-border);
+}
+
+.action-platform-workspaces .ap-ws-project-row {
+	min-height: 40px;
+	cursor: pointer;
+	scroll-margin-top: 40px;
+}
+
+.action-platform-workspaces .ap-ws-project-row.ap-ws-focused {
+	background: var(--ap-picked);
+}
+
+.action-platform-workspaces .ap-ws-app-row {
+	border-top: 1px solid color-mix(in srgb, var(--ap-border) 60%, transparent);
+}
+
+.action-platform-workspaces .ap-ws-app-row.picked {
+	background: color-mix(in srgb, var(--ap-picked) 55%, transparent);
+}
+
+.action-platform-workspaces .ap-ws-project-row:hover,
+.action-platform-workspaces .ap-ws-app-row:hover {
+	background: var(--ap-hover);
+}
+
+.action-platform-workspaces .ap-ws-cell-box {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 12px 16px;
-	border-bottom: 1px solid var(--ap-border);
+	overflow: visible;
+}
+
+.action-platform-workspaces .ap-ws-app-row .ap-ws-cell-box {
+	margin-left: 6px;
+}
+
+.action-platform-workspaces .ap-ws-project-main {
+	grid-column: 2 / -2;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.action-platform-workspaces .ap-ws-chevron,
+.action-platform-workspaces .ap-ws-project-icon,
+.action-platform-workspaces .ap-ws-app-icon {
+	flex: none;
+	color: var(--ap-muted);
 }
 
 .action-platform-workspaces .ap-ws-project-name {
 	font-weight: 600;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .action-platform-workspaces .ap-ws-project-meta {
+	flex: 0 100000 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	font-size: 12px;
 	color: var(--ap-faint);
 }
 
-.action-platform-workspaces .ap-ws-project-selected {
-	margin-left: auto;
-	font-size: 12px;
-	color: var(--ap-muted);
-}
-
 .action-platform-workspaces .ap-ws-check {
 	flex: none;
-	width: 18px;
-	height: 18px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
 	border-radius: 4px;
-	border: 1px solid var(--ap-strong-border);
-	background: transparent;
-	color: var(--ap-bg);
-	font-size: 12px;
-	line-height: 1;
+	border: 1px solid var(--vscode-checkbox-border, var(--ap-muted));
+	background: var(--vscode-checkbox-background, transparent);
+	color: var(--vscode-checkbox-foreground, var(--ap-text));
 	padding: 0;
+}
+
+.action-platform-workspaces .ap-ws-check .codicon {
+	font-size: 12px;
 }
 
 .action-platform-workspaces .ap-ws-check.all,
 .action-platform-workspaces .ap-ws-check.some {
 	background: var(--ap-text);
 	border-color: var(--ap-text);
+	color: var(--ap-bg);
 }
 
-.action-platform-workspaces .ap-ws-table-scroll {
-	overflow-x: auto;
+.action-platform-workspaces .ap-ws-cell-name {
+	display: flex;
+	align-items: center;
+	gap: 10px;
 }
 
-.action-platform-workspaces .ap-ws-table {
-	width: 100%;
-	border-collapse: collapse;
-	min-width: 640px;
-}
-
-.action-platform-workspaces .ap-ws-table tr {
-	border-top: 1px solid var(--ap-selected);
-}
-
-.action-platform-workspaces .ap-ws-table tr.picked {
-	background: var(--ap-picked);
-}
-
-.action-platform-workspaces .ap-ws-table td {
-	padding: 10px 8px;
-	vertical-align: middle;
-}
-
-.action-platform-workspaces .ap-ws-table td.ap-ws-cell-box {
-	padding: 10px 16px;
-	width: 18px;
-}
-
-.action-platform-workspaces .ap-ws-table td.ap-ws-cell-box .ap-ws-check {
-	display: block;
+.action-platform-workspaces .ap-ws-name-text {
+	min-width: 0;
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
 }
 
 .action-platform-workspaces .ap-ws-app-name {
+	align-self: flex-start;
+	max-width: 100%;
+	background: none;
+	border: 0;
+	padding: 0;
+	color: var(--ap-text);
+	font-size: 13px;
 	font-weight: 500;
+	text-align: left;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-app-name:hover {
+	text-decoration: underline;
 }
 
 .action-platform-workspaces .ap-ws-app-repo {
-	font-size: 12px;
+	font-size: 11px;
 	color: var(--ap-faint);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-.action-platform-workspaces .ap-ws-cell-branch {
+.action-platform-workspaces .ap-ws-col-branch {
+	font-size: 12px;
+	color: var(--ap-text);
+}
+
+.action-platform-workspaces .ap-ws-col-when {
 	font-size: 12px;
 	color: var(--ap-muted);
 }
 
-.action-platform-workspaces .ap-ws-cell-when {
-	font-size: 12px;
-	color: var(--ap-faint);
-	white-space: nowrap;
+.action-platform-workspaces .ap-ws-col-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	overflow: visible;
 }
 
-.action-platform-workspaces .ap-ws-table td.ap-ws-cell-action {
-	padding: 10px 16px;
-	text-align: right;
+.action-platform-workspaces .ap-ws-head .ap-ws-col-actions {
+	display: block;
+	overflow: hidden;
 }
 
 .action-platform-workspaces .ap-ws-badge {
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 100%;
 	border: 1px solid var(--ap-border);
 	color: var(--ap-muted);
 	border-radius: 99px;
-	padding: 2px 9px;
+	padding: 1px 10px 1px 8px;
 	font-size: 12px;
 	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-badge .codicon {
+	font-size: 12px;
+}
+
+.action-platform-workspaces .ap-ws-badge-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .action-platform-workspaces .ap-ws-badge.synced {
@@ -505,53 +587,44 @@
 	border-color: var(--ap-info-border);
 }
 
-.action-platform-workspaces .ap-ws-actions {
+.action-platform-workspaces .ap-ws-icon-btn {
+	flex: none;
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
-}
-
-.action-platform-workspaces .ap-ws-icon-btn {
 	background: transparent;
 	border: 1px solid transparent;
-	color: var(--ap-faint);
+	color: var(--ap-muted);
 	border-radius: 6px;
-	padding: 5px 8px;
-	font-size: 12px;
+	padding: 4px 6px;
 }
 
 .action-platform-workspaces .ap-ws-icon-btn:hover {
+	background: var(--ap-hover);
 	color: var(--ap-text);
 }
 
 .action-platform-workspaces .ap-ws-action {
-	background: var(--ap-selected);
-	border: 1px solid var(--ap-border);
-	color: var(--ap-text);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	background: var(--ap-text);
+	border: 1px solid var(--ap-text);
+	color: var(--ap-bg);
 	border-radius: 6px;
-	padding: 5px 10px;
+	padding: 4px 12px;
 	font-size: 12px;
+	font-weight: 500;
 	white-space: nowrap;
 }
 
-.action-platform-workspaces .ap-ws-split {
-	display: inline-flex;
+.action-platform-workspaces .ap-ws-action:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--ap-text) 85%, transparent);
 }
 
-.action-platform-workspaces .ap-ws-split .ap-ws-action:first-child {
-	border-radius: 6px 0 0 6px;
-}
-
-.action-platform-workspaces .ap-ws-split .ap-ws-more {
-	border-left: 0;
-	border-radius: 0 6px 6px 0;
-	padding: 5px 4px;
-	display: inline-flex;
-	align-items: center;
-}
-
-.action-platform-workspaces .ap-ws-split .ap-ws-more .codicon {
-	font-size: 12px;
+.action-platform-workspaces .ap-ws-action:disabled {
+	background: transparent;
+	border-color: var(--ap-border);
+	color: var(--ap-muted);
 }
 
 .action-platform-workspaces .ap-ws-empty {
@@ -562,8 +635,18 @@
 	color: var(--ap-faint);
 }
 
+.action-platform-workspaces .ap-ws-table > .ap-ws-empty {
+	border: 0;
+}
+
 .action-platform-workspaces .ap-ws-empty-actions {
 	margin-top: 14px;
+}
+
+.action-platform-workspaces .ap-ws-card {
+	background: var(--ap-card);
+	border: 1px solid var(--ap-border);
+	border-radius: 8px;
 }
 
 .action-platform-workspaces .ap-ws-settings {
@@ -581,7 +664,7 @@
 	background: var(--ap-bg);
 	border: 1px solid var(--ap-border);
 	border-radius: 6px;
-	padding: 9px 12px;
+	padding: 8px 12px;
 	color: var(--ap-muted);
 	overflow-wrap: anywhere;
 }
@@ -637,11 +720,12 @@
 	height: 16px;
 	border-radius: 50%;
 	background: var(--ap-text);
-	transition: left 0.15s ease;
+	transition: left 150ms ease;
 }
 
 .action-platform-workspaces .ap-ws-switch.on .ap-ws-knob {
 	left: 21px;
+	background: var(--ap-bg);
 }
 
 .action-platform-workspaces.ap-ws-sidebar {
@@ -649,16 +733,165 @@
 }
 
 .action-platform-workspaces.ap-ws-sidebar .ap-ws-rail {
-	flex: 1 1 auto;
-	border-right: 0;
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
 	padding: 8px;
 }
 
-.action-platform-workspaces {
-	container: ap-view / inline-size;
+.action-platform-workspaces .ap-ws-org {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	text-align: left;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--ap-text);
+	border-radius: 6px;
+	padding: 8px 10px;
+	font-size: 13px;
+}
+
+.action-platform-workspaces .ap-ws-org:hover {
+	background: var(--ap-hover);
+}
+
+.action-platform-workspaces .ap-ws-org.active {
+	background: var(--ap-picked);
+	border-color: var(--ap-border);
+}
+
+.action-platform-workspaces .ap-ws-initials {
+	flex: none;
+	width: 32px;
+	height: 32px;
+	border-radius: 6px;
+	background: var(--ap-selected);
+	border: 1px solid var(--ap-border);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--ap-text);
+}
+
+.action-platform-workspaces .ap-ws-org-text {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+}
+
+.action-platform-workspaces .ap-ws-org-name {
+	font-weight: 500;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-org-summary {
+	font-size: 12px;
+	color: var(--ap-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-pill {
+	flex: none;
+	font-size: 11px;
+	color: var(--ap-ok);
+	border: 1px solid var(--ap-ok-border);
+	border-radius: 99px;
+	padding: 1px 8px;
+}
+
+.action-platform-workspaces .ap-ws-projects {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	padding: 4px 8px 8px;
+}
+
+.action-platform-workspaces .ap-ws-projects.empty {
+	display: none;
+}
+
+.action-platform-workspaces .ap-ws-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-direction: row-reverse;
+	background: transparent;
+	border: 0;
+	color: var(--ap-text);
+	font-size: 12px;
+	font-weight: 600;
+	padding: 6px 10px;
+	border-radius: 4px;
+}
+
+.action-platform-workspaces .ap-ws-section-head:hover {
+	background: var(--ap-hover);
+}
+
+.action-platform-workspaces .ap-ws-project-list {
+	min-width: 0;
+}
+
+.action-platform-workspaces .ap-ws-project-item {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 10px;
+}
+
+.action-platform-workspaces .ap-ws-project-glyph {
+	flex: none;
+	color: var(--ap-muted);
+}
+
+.action-platform-workspaces .ap-ws-project-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.action-platform-workspaces .ap-ws-project-count {
+	flex: none;
+	font-size: 12px;
+	color: var(--ap-muted);
+}
+
+@container ap-view (max-width: 760px) {
+	.action-platform-workspaces {
+		--ap-cols: 24px minmax(0, 1fr) 132px 168px;
+	}
+
+	.action-platform-workspaces .ap-ws-col-branch,
+	.action-platform-workspaces .ap-ws-col-when {
+		display: none;
+	}
+
+	.action-platform-workspaces .ap-ws-main {
+		padding: 16px;
+	}
 }
 
 @container ap-view (max-width: 560px) {
+	.action-platform-workspaces {
+		--ap-cols: 24px minmax(0, 1fr) auto auto;
+	}
+
+	.action-platform-workspaces .ap-ws-btn-label {
+		display: none;
+	}
+
 	.action-platform-workspaces :is(.ap-app-header, .ap-ws-header) {
 		gap: 8px;
 	}
@@ -666,5 +899,14 @@
 	.action-platform-workspaces :is(.ap-app-tabs, .ap-ws-tabs) {
 		overflow-x: auto;
 		flex-wrap: nowrap;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.action-platform-workspaces *,
+	.action-platform-workspaces *::before,
+	.action-platform-workspaces *::after {
+		transition: none !important;
+		animation: none !important;
 	}
 }

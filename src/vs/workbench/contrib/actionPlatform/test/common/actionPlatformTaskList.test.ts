@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { deriveTaskState, draftLane, ITask, LaneStage, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
-import { appSummary, DEFAULT_TASK_LIST_FILTER, filterTaskList, groupAppsByProject, groupByPeriod, groupTaskListByInitiative, periodOf, relativeAge, selectionState, TaskPeriod } from '../../common/actionPlatformTaskList.js';
+import { appSummary, DEFAULT_TASK_LIST_FILTER, filterTaskList, groupAppsByProject, groupByPeriod, groupTaskListByInitiative, periodOf, relativeAge, routineRunLabel, selectionState, TaskPeriod } from '../../common/actionPlatformTaskList.js';
 
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
@@ -35,6 +35,18 @@ suite('ActionPlatform task list', () => {
 		const groups = groupByPeriod([task('T-1', now), task('T-2', now - 100 * DAY), task('T-3', now - MINUTE)], now);
 
 		assert.deepStrictEqual(groups.map(group => [group.period, group.tasks.map(item => item.id)]), [[TaskPeriod.Today, ['T-1', 'T-3']], [TaskPeriod.Older, ['T-2']]]);
+	});
+
+	test('routine run label', () => {
+		const at = new Date(2026, 5, 15, 21, 0).getTime();
+		const routine = task('T-1', at, { createdBy: 'routine:r1', title: 'Sentry watch 2026-06-16 00:00: core' });
+
+		assert.deepStrictEqual([routineRunLabel(routine, 'Watch'), routineRunLabel(routine, undefined), routineRunLabel(task('T-2', at), 'Watch'), routineRunLabel({ ...routine, title: 'Custom' }, undefined)], [
+			{ name: 'Watch', time: '21:00' },
+			{ name: 'Sentry watch', time: '21:00' },
+			undefined,
+			undefined,
+		]);
 	});
 
 	test('relative age', () => {

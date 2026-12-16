@@ -254,26 +254,39 @@ export function buildRoutineDescription(routine: Pick<IRoutine, 'prompt' | 'skil
 	return sections.join('\n\n');
 }
 
-export function validateRoutine(routine: Pick<IRoutine, 'name' | 'prompt' | 'cron' | 'appKeys' | 'skills'>): string | undefined {
+export type RoutineProblem = 'name' | 'prompt' | 'cron' | 'apps' | 'skill';
+
+/**
+ * Every field of a routine that is not valid yet.
+ */
+export function routineProblems(routine: Pick<IRoutine, 'name' | 'prompt' | 'cron' | 'appKeys' | 'skills'>): RoutineProblem[] {
+	const problems: RoutineProblem[] = [];
+
 	if (!routine.name.trim()) {
-		return 'name';
+		problems.push('name');
 	}
 
 	if (!routine.prompt.trim() && !routine.skills.length) {
-		return 'prompt';
+		problems.push('prompt');
 	}
 
 	if (!parseCron(routine.cron)) {
-		return 'cron';
+		problems.push('cron');
 	}
 
 	if (!routine.appKeys.length) {
-		return 'apps';
+		problems.push('apps');
 	}
 
-	const invalid = routine.skills.find(skill => !/^[a-z0-9][a-z0-9:_-]*$/i.test(skill.name) || (skill.kind === 'inline' && !skill.body.trim()));
+	if (routine.skills.some(skill => !/^[a-z0-9][a-z0-9:_-]*$/i.test(skill.name) || (skill.kind === 'inline' && !skill.body.trim()))) {
+		problems.push('skill');
+	}
 
-	return invalid ? 'skill' : undefined;
+	return problems;
+}
+
+export function validateRoutine(routine: Pick<IRoutine, 'name' | 'prompt' | 'cron' | 'appKeys' | 'skills'>): RoutineProblem | undefined {
+	return routineProblems(routine)[0];
 }
 
 export function normalizeRoutine(value: Partial<IRoutine> & Pick<IRoutine, 'id' | 'name'>): IRoutine {

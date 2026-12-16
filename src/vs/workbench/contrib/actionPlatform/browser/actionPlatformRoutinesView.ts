@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import './media/actionPlatformRoutines.css';
-import { $, addDisposableListener, append, clearNode, EventType, getWindow } from '../../../../base/browser/dom.js';
+import { $, addDisposableListener, append, clearNode, EventType, getActiveElement, getWindow, isHTMLElement } from '../../../../base/browser/dom.js';
 import { StandardMouseEvent } from '../../../../base/browser/mouseEvent.js';
 import { IAction, Separator, toAction } from '../../../../base/common/actions.js';
 import { Codicon } from '../../../../base/common/codicons.js';
@@ -35,7 +35,7 @@ import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IRoutine, RoutineFilter, routineMatchesFilter, routineSearchMatches, RoutineStatus, routineStatus, ROUTINE_FILTERS } from '../common/actionPlatformRoutines.js';
 import { button } from './actionPlatformMissionControlParts.js';
-import { filterLabel, nextRunLabel, scheduleLabel, statusIcon, statusLabel } from './actionPlatformRoutineParts.js';
+import { displayState, filterLabel, nextRunSentence, scheduleLabel, statusIcon, statusLabel, summaryLine } from './actionPlatformRoutineParts.js';
 import { ActionPlatformRoutineInput, ACTION_PLATFORM_OPEN_ROUTINE_COMMAND } from './actionPlatformRoutinesEditor.js';
 import { IActionPlatformRoutineRunner } from './actionPlatformRoutineRunner.js';
 import { IActionPlatformRoutines } from './actionPlatformRoutinesService.js';
@@ -95,8 +95,21 @@ class RoutinesPane extends ViewPane {
 		}));
 		this.chips = append(root, $('.ap-rt-chips'));
 		this.list = append(root, $('.ap-rt-list'));
-		this.list.setAttribute('role', 'listbox');
+		this.list.setAttribute('role', 'list');
 		this.list.setAttribute('aria-label', localize('actionPlatform.routines.listLabel', "Routines"));
+		this._register(addDisposableListener(this.list, EventType.KEY_DOWN, e => {
+			if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') {
+				return;
+			}
+
+			const mains = [...this.list!.children].map(row => row.firstElementChild).filter(isHTMLElement);
+			const index = mains.indexOf(getActiveElement() as HTMLElement);
+
+			if (index >= 0) {
+				e.preventDefault();
+				mains[Math.min(mains.length - 1, Math.max(0, index + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
+			}
+		}));
 
 		const refresh = () => this.refresh();
 
@@ -119,6 +132,9 @@ class RoutinesPane extends ViewPane {
 		const all = this.routines.list().map(routine => ({ routine, status: routineStatus(routine, this.tasks.tasks) }));
 		const active = this.editorService.activeEditor instanceof ActionPlatformRoutineInput ? this.editorService.activeEditor.routineId : undefined;
 
+		const focused = getActiveElement();
+		const focusedChip = isHTMLElement(focused) && chips.contains(focused) ? [...chips.children].indexOf(focused) : -1;
+
 		this.renderStore.value = store;
 		clearNode(chips);
 		clearNode(list);
@@ -127,12 +143,17 @@ class RoutinesPane extends ViewPane {
 			const count = all.filter(entry => routineMatchesFilter(entry.status, filter)).length;
 			const chip = append(chips, $(`button.ap-rt-chip${filter === this.filter ? '.selected' : ''}`)) as HTMLButtonElement;
 
-			chip.textContent = `${filterLabel(filter)} · ${count}`;
+			append(chip, $('span')).textContent = filterLabel(filter);
+			append(chip, $('span.ap-rt-chip-count')).textContent = String(count);
+			chip.setAttribute('aria-pressed', String(filter === this.filter));
+			chip.setAttribute('aria-label', localize('actionPlatform.routines.filterCount', "{0}, {1}", filterLabel(filter), count));
 			store.add(addDisposableListener(chip, EventType.CLICK, () => {
 				this.filter = filter;
 				this.refresh();
 			}));
 		}
+
+		(chips.children[focusedChip] as HTMLElement | undefined)?.focus();
 
 		const shown = all.filter(entry => routineMatchesFilter(entry.status, this.filter) && routineSearchMatches(entry.routine, this.query));
 
@@ -150,14 +171,15 @@ class RoutinesPane extends ViewPane {
 		}
 
 		for (const { routine, status } of shown) {
+			const state = displayState(routine, status);
 			const row = append(list, $(`.ap-rt-row${routine.id === active ? '.selected' : ''}`));
 			const open = append(row, $('button.ap-rt-row-main')) as HTMLButtonElement;
 			const head = append(open, $('.ap-rt-row-head'));
 
-			append(head, $(`span.ap-rt-status.${status}${ThemeIcon.asCSSSelector(statusIcon(status))}`)).setAttribute('aria-hidden', 'true');
+			append(head, $(`span.ap-rt-status.${state}${ThemeIcon.asCSSSelector(statusIcon(state))}`)).setAttribute('aria-hidden', 'true');
 			append(head, $('span.ap-rt-row-title')).textContent = routine.name;
-			append(open, $('.ap-rt-row-meta')).textContent = `${scheduleLabel(routine.cron)} · ${nextRunLabel(routine, status)}`;
-			open.setAttribute('aria-label', `${routine.name}, ${statusLabel(status)}`);
+			append(open, $('.ap-rt-row-meta')).textContent = summaryLine(scheduleLabel(routine.cron), nextRunSentence(routine, status) ?? statusLabel(state));
+			open.setAttribute('aria-label', localize('actionPlatform.routines.rowLabel', "{0}, {1}", routine.name, statusLabel(state)));
 			open.setAttribute('aria-current', String(routine.id === active));
 			store.add(addDisposableListener(open, EventType.CLICK, () => this.open(routine, false)));
 			store.add(addDisposableListener(row, EventType.CONTEXT_MENU, e => {
@@ -196,6 +218,15 @@ class RoutinesPane extends ViewPane {
 			toAction({ id: 'actionPlatform.routines.menu.toggle', label: status === 'paused' ? localize('actionPlatform.routines.menuResume', "Resume") : localize('actionPlatform.routines.menuPause', "Pause"), run: () => this.attempt(() => this.routines.update(routine.id, current => ({ ...current, active: !current.active }))) }),
 			toAction({ id: 'actionPlatform.routines.menu.duplicate', label: localize('actionPlatform.routines.menuDuplicate', "Duplicate"), run: () => this.attempt(() => this.routines.duplicate(routine.id)) }),
 			new Separator(),
+			toAction({
+				id: 'actionPlatform.routines.menu.archive', label: localize('actionPlatform.routines.menuArchive', "Archive"), run: () => this.attempt(async () => {
+					const { confirmed } = await this.dialogService.confirm({ message: localize('actionPlatform.routines.archiveConfirm', "Archive {0}?", routine.name), detail: localize('actionPlatform.routines.archiveDetail', "It stops running. Its tasks stay in Tasks."), primaryButton: localize('actionPlatform.routines.archiveButton', "Archive") });
+
+					if (confirmed) {
+						await this.routines.archive(routine.id);
+					}
+				})
+			}),
 			toAction({
 				id: 'actionPlatform.routines.menu.delete', label: localize('actionPlatform.routines.menuDelete', "Delete"), run: () => this.attempt(async () => {
 					const { confirmed } = await this.dialogService.confirm({ message: localize('actionPlatform.routines.deleteConfirm', "Delete {0}?", routine.name), detail: localize('actionPlatform.routines.deleteDetail', "The routine and its schedule are removed. Its tasks stay in Tasks."), primaryButton: localize('actionPlatform.routines.deleteButton', "Delete") });

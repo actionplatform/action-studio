@@ -44,7 +44,8 @@ import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { VIEWLET_ID } from '../../files/common/files.js';
 import { IAppIssue, issueMatches, pageIssues } from '../common/actionPlatformAppIssues.js';
 import { canRunAction, ITask, TaskAction, TaskState } from '../common/actionPlatformTasks.js';
-import { appSummary, DEFAULT_TASK_LIST_FILTER, filterTaskList, groupByPeriod, groupTaskListByInitiative, IInitiativeListGroup, IRelativeAge, ITaskListFilter, relativeAge, TaskGrouping, TaskListSort, TaskPeriod } from '../common/actionPlatformTaskList.js';
+import { ROUTINE_CREATED_BY } from '../common/actionPlatformRoutines.js';
+import { appSummary, DEFAULT_TASK_LIST_FILTER, filterTaskList, groupByPeriod, groupTaskListByInitiative, IInitiativeListGroup, IRelativeAge, ITaskListFilter, relativeAge, routineRunLabel, TaskGrouping, TaskListSort, TaskPeriod } from '../common/actionPlatformTaskList.js';
 import { IActionPlatformAppIssues, IAppIssuesResult } from './actionPlatformAppIssues.js';
 import { ActionPlatformInitiativeInput } from './actionPlatformInitiativeEditor.js';
 import { renderProgressBar } from './actionPlatformInitiativeParts.js';
@@ -53,6 +54,7 @@ import { ActionPlatformTaskInput } from './actionPlatformMissionControlEditor.js
 import { ActionPlatformNewTaskInput } from './actionPlatformNewTaskEditor.js';
 import { ACTION_PLATFORM_QUICK_SETUP_COMMAND, isQuickSetupDone } from './actionPlatformQuickSetup.js';
 import { ActionPlatformTaskCommands, stateLabel } from './actionPlatformTasksEditor.js';
+import { IActionPlatformRoutines } from './actionPlatformRoutinesService.js';
 import { IActionPlatformTasksService } from './actionPlatformTasksService.js';
 import { IActionPlatformWorkspaces, IWorkspaceApp } from './actionPlatformWorkspaces.js';
 
@@ -72,14 +74,14 @@ const GROUPING_KEY = 'actionPlatform.taskList.grouping';
 
 function stateIcon(state: TaskState): { icon: ThemeIcon; tone: string } {
 	switch (state) {
-		case TaskState.Draft: return { icon: Codicon.file, tone: 'neutral' };
+		case TaskState.Draft: return { icon: Codicon.circleOutline, tone: 'neutral' };
 		case TaskState.Running: return { icon: ThemeIcon.modify(Codicon.loading, 'spin'), tone: 'neutral' };
 		case TaskState.Waiting: return { icon: Codicon.bell, tone: 'warning' };
 		case TaskState.ReadyForReview: return { icon: Codicon.gitPullRequest, tone: 'info' };
 		case TaskState.Done: return { icon: Codicon.check, tone: 'success' };
 		case TaskState.Failed: return { icon: Codicon.error, tone: 'error' };
-		case TaskState.Blocked: return { icon: Codicon.circleSlash, tone: 'warning' };
-		case TaskState.Archived: return { icon: Codicon.archive, tone: 'neutral' };
+		case TaskState.Blocked: return { icon: Codicon.circleSlash, tone: 'muted' };
+		case TaskState.Archived: return { icon: Codicon.archive, tone: 'muted' };
 	}
 }
 
@@ -110,6 +112,7 @@ interface ITaskRow {
 	readonly icon: HTMLElement;
 	readonly title: HTMLElement;
 	readonly apps: HTMLElement;
+	readonly more: HTMLElement;
 	readonly time: HTMLElement;
 	readonly store: DisposableStore;
 	task: ITask;
@@ -194,6 +197,7 @@ class TasksPane extends ViewPane {
 		@IHoverService hoverService: IHoverService,
 		@IActionPlatformTasksService private readonly tasksService: IActionPlatformTasksService,
 		@IActionPlatformInitiativesService private readonly initiativesService: IActionPlatformInitiativesService,
+		@IActionPlatformRoutines private readonly routines: IActionPlatformRoutines,
 		@IActionPlatformWorkspaces private readonly workspaces: IActionPlatformWorkspaces,
 		@IActionPlatformAppIssues private readonly appIssues: IActionPlatformAppIssues,
 		@IEditorService private readonly editorService: IEditorService,
@@ -234,6 +238,7 @@ class TasksPane extends ViewPane {
 		const refreshScheduler = this._register(new RunOnceScheduler(() => this.refresh(), 100));
 		this._register(this.tasksService.onDidChangeTasks(() => refreshScheduler.schedule()));
 		this._register(this.initiativesService.onDidChange(() => this.refresh()));
+		this._register(this.routines.onDidChange(() => refreshScheduler.schedule()));
 		this.initiativesService.ready.then(() => this.refresh());
 		this._register(this.workspaces.onDidChange(() => {
 			this.fillAppSelect();
@@ -814,18 +819,19 @@ class TasksPane extends ViewPane {
 		const element = $('.ap-tl-row.ap-tl-nav');
 		const icon = append(element, $('span.ap-tl-status'));
 		const text = append(element, $('.ap-tl-text'));
-		const title = append(text, $('.ap-tl-title'));
+		const head = append(text, $('.ap-tl-head'));
+		const title = append(head, $('.ap-tl-title'));
+		const time = append(head, $('span.ap-tl-time'));
 		const apps = append(text, $('.ap-tl-apps'));
-		const time = append(element, $('span.ap-tl-time'));
 		const more = append(element, $(`button.ap-tl-icon-button.ap-tl-more${ThemeIcon.asCSSSelector(Codicon.ellipsis)}`)) as HTMLButtonElement;
-		const row: ITaskRow = { element, icon, title, apps, time, store, task };
+		const row: ITaskRow = { element, icon, title, apps, more, time, store, task };
 
 		element.setAttribute('role', 'option');
 		element.dataset.taskId = task.id;
 		more.type = 'button';
 		more.tabIndex = -1;
 		more.setAttribute('aria-label', localize('actionPlatform.taskList.actions', "Task Actions"));
-		store.add(this.hoverService.setupDelayedHover(title, () => ({ content: row.task.title })));
+		store.add(this.hoverService.setupDelayedHover(text, () => ({ content: row.task.title })));
 		store.add(addDisposableListener(element, EventType.CLICK, () => this.open(row.task)));
 		store.add(addDisposableListener(element, EventType.CONTEXT_MENU, e => {
 			e.preventDefault();
@@ -840,28 +846,46 @@ class TasksPane extends ViewPane {
 		return row;
 	}
 
+	private rowTitle(task: ITask): string {
+		const run = routineRunLabel(task, this.routines.get(task.createdBy.slice(ROUTINE_CREATED_BY.length + 1))?.name);
+
+		return run ? localize('actionPlatform.taskList.routineRun', "{0} \u00b7 {1}", run.name, run.time) : task.title;
+	}
+
+	private setText(element: HTMLElement, text: string): void {
+		if (element.textContent !== text) {
+			element.textContent = text;
+		}
+	}
+
 	private updateRow(row: ITaskRow, now: number, nested: boolean): void {
 		const task = row.task;
 		const { icon, tone } = stateIcon(task.state);
 		const time = this.filter.sort === 'created' ? task.createdAt : task.updatedAt;
 		const apps = appSummary(task.apps.map(app => app.appName)) || localize('actionPlatform.taskList.noApps', "No apps");
+		const title = this.rowTitle(task);
+		const className = `ap-tl-status ${tone} ${ThemeIcon.asClassName(icon)}`;
 
-		row.icon.className = `ap-tl-status ${tone} ${ThemeIcon.asClassName(icon)}`;
+		if (row.icon.className !== className) {
+			row.icon.className = className;
+		}
+
 		row.icon.title = stateLabel(task.state);
-		row.title.textContent = task.title;
+		this.setText(row.title, title);
 		row.element.classList.toggle('ap-tl-nested', nested);
-		clearNode(row.apps);
 
 		if (nested) {
+			clearNode(row.apps);
+
 			for (const name of new Set(task.apps.map(app => app.appName))) {
 				append(row.apps, $('span.ap-tl-chip')).textContent = name;
 			}
 		} else {
-			row.apps.textContent = apps;
+			this.setText(row.apps, localize('actionPlatform.taskList.meta', "{0} \u00b7 {1}", task.id, apps));
 		}
 
-		row.time.textContent = ageLabel(relativeAge(time, now));
-		row.element.setAttribute('aria-label', localize('actionPlatform.taskList.rowLabel', "{0}, {1}, {2}", task.title, stateLabel(task.state), apps));
+		this.setText(row.time, ageLabel(relativeAge(time, now)));
+		row.element.setAttribute('aria-label', localize('actionPlatform.taskList.rowLabel', "{0}, {1}, {2}", title, stateLabel(task.state), apps));
 	}
 
 	private navigable(): HTMLElement[] {

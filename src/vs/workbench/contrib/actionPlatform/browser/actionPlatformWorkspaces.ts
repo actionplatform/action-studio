@@ -79,7 +79,10 @@ export interface IActionPlatformWorkspaces {
 	readonly loading: boolean;
 	readonly error: string | undefined;
 	readonly selectedOrganizationId: string | undefined;
+	readonly focusedProjectId: string | undefined;
+	readonly onDidFocusProject: Event<string>;
 	selectOrganization(id: string): void;
+	focusProject(id: string): void;
 	apps(): IWorkspaceApp[];
 	find(key: string): IWorkspaceApp | undefined;
 	findByFolder(folder: URI): IWorkspaceApp | undefined;
@@ -105,6 +108,9 @@ export class ActionPlatformWorkspaces extends Disposable implements IActionPlatf
 	private readonly _onDidChange = this._register(new Emitter<void>());
 	readonly onDidChange = this._onDidChange.event;
 
+	private readonly _onDidFocusProject = this._register(new Emitter<string>());
+	readonly onDidFocusProject = this._onDidFocusProject.event;
+
 	private _organizations: IWorkspaceOrganization[] = [];
 	private readonly gitStatus = new Map<string, IActionPlatformGitStatus>();
 	private readonly busy = new Set<string>();
@@ -117,6 +123,7 @@ export class ActionPlatformWorkspaces extends Disposable implements IActionPlatf
 	private _error: string | undefined;
 	private startupDone = false;
 	private _selectedOrganizationId: string | undefined;
+	private _focusedProjectId: string | undefined;
 
 	constructor(
 		@IActionPlatformService private readonly platform: IActionPlatformService,
@@ -168,8 +175,22 @@ export class ActionPlatformWorkspaces extends Disposable implements IActionPlatf
 		return this._selectedOrganizationId;
 	}
 
+	get focusedProjectId(): string | undefined {
+		return this._focusedProjectId;
+	}
+
 	selectOrganization(id: string): void {
+		if (id !== this._selectedOrganizationId) {
+			this._focusedProjectId = undefined;
+		}
+
 		this._selectedOrganizationId = id;
+		this._onDidChange.fire();
+	}
+
+	focusProject(id: string): void {
+		this._focusedProjectId = id;
+		this._onDidFocusProject.fire(id);
 		this._onDidChange.fire();
 	}
 
