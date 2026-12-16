@@ -279,8 +279,75 @@
 .ap-rt .ap-rt-run-body {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 4px;
 	min-width: 0;
+	flex: 1;
+}
+
+.ap-rt .ap-rt-run-top {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.ap-rt .ap-rt-run-outcome {
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: .06em;
+	color: var(--vscode-descriptionForeground);
+}
+
+.ap-rt .ap-rt-run-outcome.queued {
+	color: var(--vscode-testing-iconPassed, var(--vscode-textLink-foreground));
+}
+
+.ap-rt .ap-rt-run-outcome.failed {
+	color: var(--vscode-errorForeground);
+}
+
+.ap-rt .ap-rt-run-tasks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.ap-rt .ap-rt-task-chip {
+	border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+	background: transparent;
+	color: var(--vscode-textLink-foreground);
+	padding: 1px 8px;
+	border-radius: 10px;
+	cursor: pointer;
+	font-size: 11px;
+}
+
+.ap-rt .ap-rt-task-chip:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.ap-rt .ap-rt-task-chip:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+.ap-rt .ap-rt-pager {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-top: 10px;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+}
+
+.ap-rt .ap-rt-pager-label {
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.ap-rt .ap-rt-btn:disabled {
+	opacity: .5;
+	cursor: default;
 }
 
 .ap-rt .ap-rt-form {

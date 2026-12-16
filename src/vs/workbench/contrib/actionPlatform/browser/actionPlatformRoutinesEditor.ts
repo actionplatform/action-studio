@@ -39,6 +39,8 @@ import { IActionPlatformRoutines, IInstalledSkill, ISavedSkill } from './actionP
 import { IActionPlatformTasksService } from './actionPlatformTasksService.js';
 import { IActionPlatformWorkspaces } from './actionPlatformWorkspaces.js';
 
+const RUNS_PER_PAGE = 5;
+
 export const ACTION_PLATFORM_OPEN_ROUTINE_COMMAND = 'actionPlatform.routines.open';
 
 const routineIcon = registerIcon('action-platform-routine-icon', Codicon.history, localize('actionPlatform.routineIcon', "Icon of the Action Platform Routine page."));
@@ -147,6 +149,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 	private installed: IInstalledSkill[] | undefined;
 	private nameInput = '';
 	private notice: string | undefined;
+	private runPage = 0;
 	private readonly renderStore = this._register(new MutableDisposable<DisposableStore>());
 	private readonly renderScheduler = this._register(new RunOnceScheduler(() => this.render(), 100));
 
@@ -180,6 +183,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		if (this.routineId !== input.routineId || this.routineId === 'new') {
 			this.routineId = input.routineId;
 			this.notice = undefined;
+			this.runPage = 0;
 
 			if (input.routineId === 'new') {
 				this.startEditing(emptyDraft());
@@ -323,7 +327,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		append(setup, $('.ap-rt-card-title')).textContent = localize('actionPlatform.routine.setup', "Setup");
 
 		for (const [label, value] of [
-			[localize('actionPlatform.routine.apps', "Apps"), routine.appKeys.map(key => key.split('/').pop()).join(', ')],
+			[localize('actionPlatform.routine.apps', "Apps"), routine.appKeys.map(key => this.appLabel(key)).join(', ')],
 			[localize('actionPlatform.routine.skills', "Skills"), routine.skills.map(skill => skill.name).join(', ') || localize('actionPlatform.routine.noSkills', "None")],
 			[localize('actionPlatform.routine.autonomy', "Autonomy"), `${autonomyLabel(routine.autonomy)}: ${autonomyHint(routine.autonomy)}`],
 			[localize('actionPlatform.routine.limits', "Limits"), localize('actionPlatform.routine.limitsValue', "Max {0} tasks per run{1}", routine.maxTasks, routine.skipIfActive ? localize('actionPlatform.routine.skipActive', " · skip if the last run is active") : '')],
@@ -336,25 +340,76 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 		const history = append(columns, $('.ap-rt-col'));
 		const runs = append(history, $('.ap-rt-card'));
+		const runsHead = append(runs, $('.ap-rt-card-head'));
 
-		append(runs, $('.ap-rt-card-title')).textContent = localize('actionPlatform.routine.recent', "Recent runs");
+		append(runsHead, $('.ap-rt-card-title')).textContent = localize('actionPlatform.routine.recent', "Recent runs");
 
 		if (!routine.runs.length) {
 			append(runs, $('.ap-rt-empty')).textContent = localize('actionPlatform.routine.noRuns', "No runs yet. Use Run Now to try it.");
+
+			return;
 		}
 
-		for (const run of [...routine.runs].reverse()) {
+		const ordered = [...routine.runs].reverse();
+		const pages = Math.ceil(ordered.length / RUNS_PER_PAGE);
+
+		this.runPage = Math.min(this.runPage, pages - 1);
+
+		const first = this.runPage * RUNS_PER_PAGE;
+		const visible = ordered.slice(first, first + RUNS_PER_PAGE);
+
+		for (const run of visible) {
 			const row = append(runs, $('.ap-rt-run'));
 			const body = append(row, $('.ap-rt-run-body'));
 
 			append(row, $(`span.ap-rt-dot.${run.outcome === 'queued' ? 'active' : run.outcome === 'failed' ? 'needs' : 'paused'}`));
 			row.insertBefore(row.lastElementChild!, body);
-			append(body, $('.ap-rt-run-title')).textContent = run.detail;
-			append(body, $('.ap-rt-run-meta')).textContent = new Date(run.at).toLocaleString();
 
-			for (const taskId of run.taskIds) {
-				button(body, '.ap-rt-link', localize('actionPlatform.routine.openTask', "Open {0}", taskId), store, () => this.editorService.openEditor(new ActionPlatformTaskInput(taskId, this.tasks.get(taskId)?.title), { pinned: true }));
+			const top = append(body, $('.ap-rt-run-top'));
+
+			append(top, $(`span.ap-rt-run-outcome.${run.outcome}`)).textContent = this.outcomeLabel(run.outcome);
+			append(top, $('.ap-rt-run-meta')).textContent = new Date(run.at).toLocaleString();
+			append(body, $('.ap-rt-run-title')).textContent = run.detail;
+
+			if (run.taskIds.length) {
+				const links = append(body, $('.ap-rt-run-tasks'));
+
+				for (const taskId of run.taskIds) {
+					button(links, '.ap-rt-task-chip', taskId, store, () => this.editorService.openEditor(new ActionPlatformTaskInput(taskId, this.tasks.get(taskId)?.title), { pinned: true })).title = localize('actionPlatform.routine.openTask', "Open {0}", taskId);
+				}
 			}
+		}
+
+		if (pages > 1) {
+			const pager = append(runs, $('.ap-rt-pager'));
+			const prev = button(pager, '.ap-rt-btn.small', localize('actionPlatform.routine.prevRuns', "Previous"), store, () => this.goToRunPage(this.runPage - 1));
+
+			append(pager, $('span.ap-rt-pager-label')).textContent = localize('actionPlatform.routine.runRange', "{0}-{1} of {2}", first + 1, first + visible.length, ordered.length);
+
+			const next = button(pager, '.ap-rt-btn.small', localize('actionPlatform.routine.nextRuns', "Next"), store, () => this.goToRunPage(this.runPage + 1));
+
+			prev.disabled = this.runPage === 0;
+			next.disabled = this.runPage >= pages - 1;
+		}
+	}
+
+	private goToRunPage(page: number): void {
+		this.runPage = Math.max(0, page);
+		this.render();
+	}
+
+	private appLabel(key: string): string {
+		const app = this.workspaces.apps().find(candidate => candidate.key === key);
+
+		return app ? `${app.project.name} / ${app.app.name}` : key.split('/').pop() ?? key;
+	}
+
+	private outcomeLabel(outcome: string): string {
+		switch (outcome) {
+			case 'queued': return localize('actionPlatform.routine.outcomeQueued', "Queued");
+			case 'skipped': return localize('actionPlatform.routine.outcomeSkipped', "Skipped");
+			case 'failed': return localize('actionPlatform.routine.outcomeFailed', "Failed");
+			default: return outcome;
 		}
 	}
 
