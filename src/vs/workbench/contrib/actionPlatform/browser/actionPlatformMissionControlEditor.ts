@@ -485,6 +485,8 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			return;
 		}
 
+		this.logsMaximized = false;
+		this.root?.classList.remove('ap-td-logs-max');
 		this.root?.classList.add('ap-td-detail-docked');
 		this.docked.value = this.detailHost.attach(this.detail);
 	}
@@ -1948,7 +1950,12 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		raw.setAttribute('aria-pressed', String(this.liveRaw));
 		raw.dataset.focusKey = 'rawOutput';
 
-		const maximize = iconButton(actions, `.ap-td-toggle${this.logsMaximized ? '.active' : ''}`, this.logsMaximized ? Codicon.screenNormal : Codicon.screenFull, this.logsMaximized ? localize('actionPlatform.mc.restoreLogs', "Restore Layout") : localize('actionPlatform.mc.maximizeLogs', "Maximize Logs"), store, () => {
+		const docked = this.detailHost.element === this.detail;
+		const maximize = iconButton(actions, `.ap-td-toggle${this.logsMaximized ? '.active' : ''}${docked ? '.ap-td-hidden' : ''}`, this.logsMaximized ? Codicon.screenNormal : Codicon.screenFull, this.logsMaximized ? localize('actionPlatform.mc.restoreLogs', "Restore Layout") : localize('actionPlatform.mc.maximizeLogs', "Maximize Logs"), store, () => {
+			if (this.detailHost.element === this.detail) {
+				return;
+			}
+
 			this.logsMaximized = !this.logsMaximized;
 			this.root?.classList.toggle('ap-td-logs-max', this.logsMaximized);
 			this.renderLiveToolbar(task, lane);
