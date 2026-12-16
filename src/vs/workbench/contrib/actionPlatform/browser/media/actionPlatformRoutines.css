@@ -1,0 +1,438 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.ap-rt {
+	container-type: inline-size;
+	container-name: ap-rt;
+	box-sizing: border-box;
+	color: var(--vscode-foreground);
+	font-size: 13px;
+}
+
+.ap-rt.ap-rt-page {
+	overflow: auto;
+	padding: 22px 28px;
+}
+
+.ap-rt.ap-rt-side {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px 10px;
+}
+
+.ap-rt .ap-rt-intro,
+.ap-rt .ap-rt-hint,
+.ap-rt .ap-rt-sub,
+.ap-rt .ap-rt-row-meta,
+.ap-rt .ap-rt-run-meta,
+.ap-rt .ap-rt-tile-label,
+.ap-rt .ap-rt-label,
+.ap-rt .ap-rt-k {
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.ap-rt .ap-rt-intro {
+	line-height: 1.5;
+}
+
+.ap-rt .ap-rt-empty {
+	color: var(--vscode-descriptionForeground);
+	padding: 8px 2px;
+}
+
+.ap-rt .ap-rt-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.ap-rt .ap-rt-chip {
+	border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, transparent));
+	background: var(--vscode-input-background);
+	color: var(--vscode-foreground);
+	border-radius: 11px;
+	padding: 3px 10px;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ap-rt .ap-rt-chip.selected {
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.ap-rt .ap-rt-chip:focus-visible,
+.ap-rt .ap-rt-btn:focus-visible,
+.ap-rt .ap-rt-row:focus-visible,
+.ap-rt .ap-rt-level:focus-visible,
+.ap-rt .ap-rt-link:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
+}
+
+.ap-rt .ap-rt-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.ap-rt .ap-rt-row {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	text-align: left;
+	border: 0;
+	background: transparent;
+	color: var(--vscode-foreground);
+	padding: 8px 10px;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.ap-rt .ap-rt-row:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.ap-rt .ap-rt-row.selected {
+	background: var(--vscode-list-activeSelectionBackground);
+	color: var(--vscode-list-activeSelectionForeground);
+}
+
+.ap-rt .ap-rt-row-head,
+.ap-rt .ap-rt-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.ap-rt .ap-rt-row-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ap-rt .ap-rt-row-meta {
+	padding-left: 16px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ap-rt .ap-rt-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	flex: none;
+	background: var(--vscode-descriptionForeground);
+}
+
+.ap-rt .ap-rt-dot.running {
+	background: var(--vscode-charts-blue);
+}
+
+.ap-rt .ap-rt-dot.active {
+	background: var(--vscode-charts-green);
+}
+
+.ap-rt .ap-rt-dot.needs {
+	background: var(--vscode-charts-yellow);
+}
+
+.ap-rt .ap-rt-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	margin-bottom: 16px;
+}
+
+.ap-rt h1 {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 600;
+}
+
+.ap-rt .ap-rt-sub {
+	flex: 1 1 100%;
+	margin-top: -4px;
+}
+
+.ap-rt .ap-rt-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.ap-rt .ap-rt-actions.footer {
+	margin-top: 14px;
+	padding-top: 14px;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border));
+}
+
+.ap-rt .ap-rt-btn {
+	border: 1px solid var(--vscode-button-secondaryBackground, transparent);
+	background: var(--vscode-button-secondaryBackground);
+	color: var(--vscode-button-secondaryForeground);
+	padding: 5px 14px;
+	border-radius: 3px;
+	cursor: pointer;
+	font-size: 12.5px;
+}
+
+.ap-rt .ap-rt-btn.primary {
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	border-color: transparent;
+}
+
+.ap-rt .ap-rt-btn.small {
+	padding: 3px 10px;
+	font-size: 12px;
+}
+
+.ap-rt .ap-rt-link {
+	border: 0;
+	background: transparent;
+	color: var(--vscode-textLink-foreground);
+	padding: 0;
+	margin-right: 10px;
+	cursor: pointer;
+	font-size: 12px;
+}
+
+.ap-rt .ap-rt-notice {
+	background: var(--vscode-inputValidation-infoBackground);
+	border: 1px solid var(--vscode-inputValidation-infoBorder);
+	padding: 8px 12px;
+	border-radius: 4px;
+	margin-bottom: 14px;
+}
+
+.ap-rt .ap-rt-error {
+	color: var(--vscode-errorForeground);
+	min-height: 0;
+	margin-top: 8px;
+}
+
+.ap-rt .ap-rt-tiles {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 10px;
+	margin-bottom: 16px;
+}
+
+.ap-rt .ap-rt-tile,
+.ap-rt .ap-rt-card {
+	background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+	border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+	border-radius: 4px;
+	padding: 10px 14px;
+}
+
+.ap-rt .ap-rt-tile-value {
+	font-size: 20px;
+	margin-top: 2px;
+}
+
+.ap-rt .ap-rt-columns {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	align-items: flex-start;
+}
+
+.ap-rt .ap-rt-col {
+	flex: 1 1 360px;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.ap-rt .ap-rt-card-title {
+	font-size: 11px;
+	letter-spacing: .08em;
+	text-transform: uppercase;
+	color: var(--vscode-descriptionForeground);
+	margin-bottom: 8px;
+}
+
+.ap-rt .ap-rt-prompt {
+	white-space: pre-wrap;
+	line-height: 1.6;
+}
+
+.ap-rt .ap-rt-kv {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 4px 0;
+}
+
+.ap-rt .ap-rt-v {
+	text-align: right;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.ap-rt .ap-rt-run {
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+	padding: 8px 0;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+}
+
+.ap-rt .ap-rt-run .ap-rt-dot {
+	margin-top: 5px;
+}
+
+.ap-rt .ap-rt-run-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.ap-rt .ap-rt-form {
+	max-width: 760px;
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.ap-rt .ap-rt-form .ap-rt-head {
+	margin-bottom: 0;
+}
+
+.ap-rt .ap-rt-field,
+.ap-rt .ap-rt-section {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.ap-rt .ap-rt-field {
+	flex: 1 1 200px;
+}
+
+.ap-rt .ap-rt-form input:not([type='checkbox']),
+.ap-rt .ap-rt-form textarea {
+	background: var(--vscode-input-background);
+	color: var(--vscode-input-foreground);
+	border: 1px solid var(--vscode-input-border, transparent);
+	padding: 7px 10px;
+	border-radius: 3px;
+	font-family: inherit;
+	font-size: 13px;
+	box-sizing: border-box;
+	width: 100%;
+}
+
+.ap-rt .ap-rt-form textarea {
+	line-height: 1.55;
+	resize: vertical;
+}
+
+.ap-rt .ap-rt-form .ap-rt-mono {
+	font-family: var(--monaco-monospace-font);
+}
+
+.ap-rt .ap-rt-form input:focus-visible,
+.ap-rt .ap-rt-form textarea:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.ap-rt .ap-rt-row-fields {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	align-items: flex-end;
+}
+
+.ap-rt .ap-rt-check {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+
+.ap-rt .ap-rt-levels {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.ap-rt .ap-rt-level {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	text-align: left;
+	background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+	color: var(--vscode-foreground);
+	border: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+	padding: 10px 12px;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.ap-rt .ap-rt-level.selected {
+	border-color: var(--vscode-focusBorder);
+}
+
+.ap-rt .ap-rt-level-title {
+	font-weight: 600;
+}
+
+.ap-rt .ap-rt-level-hint {
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	line-height: 1.45;
+}
+
+.ap-rt .ap-rt-skill-body {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.ap-rt .ap-rt-skill-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 0;
+	border-top: 1px solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+}
+
+.ap-rt .ap-rt-skill-text {
+	flex: 1 1 240px;
+	min-width: 0;
+}
+
+.ap-rt .ap-rt-skill-name {
+	font-family: var(--monaco-monospace-font);
+	font-size: 12.5px;
+}
+
+.ap-rt .ap-rt-search {
+	display: flex;
+	gap: 8px;
+}
+
+@container ap-rt (max-width: 560px) {
+	.ap-rt .ap-rt-tiles {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.ap-rt .ap-rt-levels {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
