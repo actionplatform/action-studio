@@ -4,6 +4,15 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.18]
+
+### Added
+- Live publisher: tasks and routines publish their state and logs to the platform in batches through `action-platform live push`, with a status bar item, redaction of secrets, an outbox with backoff and the settings `actionPlatform.live.enabled`, `actionPlatform.live.machineName` and `actionPlatform.live.logs`.
+- Routine runs are paginated, show their outcome and task chips, and the Setup card shows app names instead of keys.
+
+### Fixed
+- Maximize Logs no longer blanks the task detail when it is docked in the Task Output view.
+
 ## [1.150.0-action.17]
 
 ### Fixed
