@@ -23,6 +23,8 @@ suite('ActionPlatform new task pipeline', () => {
 				[LaneStage.Commit, LaneStage.PullRequest, LaneStage.ReleaseDev],
 				[LaneStage.Commit, LaneStage.PullRequest],
 				[],
+				[LaneStage.Commit],
+				[LaneStage.Commit, LaneStage.PullRequest, LaneStage.Merge, LaneStage.ReleaseDev, LaneStage.ReleaseProd],
 			],
 			defaults: { preset: 'full', ask: [] },
 			filtered: { preset: 'pullRequest', ask: [LaneStage.Commit, LaneStage.PullRequest] },

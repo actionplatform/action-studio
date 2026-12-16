@@ -5,9 +5,11 @@
 
 import { ITaskPipeline, LANE_STAGES, LaneStage, PipelinePreset, pipelineStopsBefore } from './actionPlatformTasks.js';
 
-export const PIPELINE_PRESETS: readonly PipelinePreset[] = ['full', 'testRelease', 'pullRequest', 'agentOnly'];
+export const PIPELINE_PRESETS: readonly PipelinePreset[] = ['full', 'testRelease', 'pullRequest', 'agentOnly', 'audit', 'auto'];
 
 export const PIPELINE_ASK_STAGES: readonly LaneStage[] = [LaneStage.Commit, LaneStage.PullRequest, LaneStage.Merge, LaneStage.ReleaseDev, LaneStage.ReleaseProd];
+
+export const AUDIT_STAGES: readonly LaneStage[] = [LaneStage.Issue, LaneStage.Worktree, LaneStage.Agent, LaneStage.Commit];
 
 export const DEFAULT_PIPELINE_PRESET: PipelinePreset = 'full';
 
@@ -22,6 +24,10 @@ export function defaultPipelinePreset(autoDeploy: boolean): PipelinePreset {
  * The stages a preset reaches, in delivery order.
  */
 export function pipelineStages(preset: PipelinePreset): readonly LaneStage[] {
+	if (preset === 'audit') {
+		return AUDIT_STAGES;
+	}
+
 	const stop = pipelineStopsBefore(preset);
 
 	return stop ? LANE_STAGES.slice(0, LANE_STAGES.indexOf(stop)) : LANE_STAGES;

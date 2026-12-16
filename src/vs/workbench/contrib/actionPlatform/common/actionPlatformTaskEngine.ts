@@ -7,6 +7,8 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { IWorktreeEntry } from '../../../../platform/actionPlatformRequest/common/actionPlatformGit.js';
 import { IAgentUsage, IToolCall } from './actionPlatformAgents.js';
+import { auditComment, auditReport, auditSection, ITaskPlan, parseAuditFindings } from './actionPlatformPlanner.js';
+import { validAskStages } from './actionPlatformNewTaskPipeline.js';
 import { autonomyGates, isRepeatedFailure, taskElapsedMinutes } from './actionPlatformAutonomy.js';
 import { buildBriefing, estimateTokens, IBriefingNote, memorySection, parseContextUpdates } from './actionPlatformBriefing.js';
 import { ITaskDefaults } from './actionPlatformDefaults.js';
@@ -282,6 +284,7 @@ export interface IEnginePorts {
 	event?(taskId: string, appId: string, kind: string, text: string): void;
 	initiative?(task: ITask): { readonly initiative: IInitiative; readonly tasks: readonly ITask[] } | undefined;
 	translate?(cwd: string, title: string, description: string): Promise<{ readonly title: string; readonly description: string } | undefined>;
+	plan?(cwd: string, title: string, description: string): Promise<ITaskPlan | undefined>;
 }
 
 export function translationPrompt(title: string, description: string): string {
@@ -431,6 +434,7 @@ export class TaskEngine {
 
 	private readonly issueLocks = new Map<string, Promise<void>>();
 	private readonly translations = new Map<string, Promise<void>>();
+	private readonly plans = new Map<string, Promise<void>>();
 	private readonly bases = new Map<string, string>();
 	private readonly memoryWrites = new Map<string, Promise<void>>();
 
@@ -451,6 +455,7 @@ export class TaskEngine {
 			await this.ports.ensureCloned?.(this.task(taskId), this.lane(taskId, appId)).catch(err => {
 				throw new TaskEngineError('git', `The application could not be cloned into the workspace: ${err instanceof Error ? err.message : String(err)}`, true);
 			});
+			await this.planTask(taskId, appId);
 			await this.setLane(taskId, appId, lane => ({ ...lane, status: 'running', blockedReason: undefined, dependencyWait: undefined, stage: lane.stage === LaneStage.Draft ? LaneStage.Issue : (lane.stage as string) === 'deploy' ? LaneStage.ReleaseDev : lane.stage }));
 
 			while (!token.isCancellationRequested) {
@@ -718,7 +723,7 @@ export class TaskEngine {
 			case LaneStage.Worktree:
 				return this.worktreeStage(taskId, appId).then(() => LaneStage.Agent);
 			case LaneStage.Agent:
-				return this.agentStage(taskId, appId, undefined, token).then(() => LaneStage.Tests);
+				return this.agentStage(taskId, appId, undefined, token).then(() => this.isAudit(taskId) ? LaneStage.Commit : LaneStage.Tests);
 			case LaneStage.Tests:
 				return this.checksStage(taskId, appId, token);
 			case LaneStage.Quality:
@@ -883,6 +888,47 @@ export class TaskEngine {
 		}
 	}
 
+	private planTask(taskId: string, appId: string): Promise<void> {
+		if (this.task(taskId).pipeline?.preset !== 'auto') {
+			return Promise.resolve();
+		}
+
+		const pending = this.plans.get(taskId) ?? (async () => {
+			const task = this.task(taskId);
+			const repo = this.ports.app(task, this.lane(taskId, appId))?.repo;
+			const plan = repo ? await this.ports.plan?.(repo, task.title, task.description).catch(() => undefined) : undefined;
+			const preset = plan?.preset ?? 'full';
+
+			await this.ports.store.update(taskId, current => ({ ...current, pipeline: { preset, ask: validAskStages(preset).filter(stage => current.pipeline?.ask?.includes(stage)) } }));
+			this.ports.event?.(taskId, appId, 'plan', `Pipeline: ${preset}${plan?.reason ? `. ${plan.reason}` : ''}`);
+		})();
+
+		this.plans.set(taskId, pending);
+
+		return pending;
+	}
+
+	private isAudit(taskId: string): boolean {
+		return this.task(taskId).pipeline?.preset === 'audit';
+	}
+
+	private async finishAudit(taskId: string, appId: string, cwd: string, output: string): Promise<void> {
+		const task = this.task(taskId);
+		const opened: string[] = [];
+
+		for (const finding of parseAuditFindings(output)) {
+			try {
+				const issue = await this.platformCall(() => this.ports.platform.createIssue(task, appId, { title: `[${finding.severity}] ${finding.title}`, body: `${finding.body}\n\nFound by the audit ${task.id}.`, labels: ['action-studio', 'audit'] }));
+
+				opened.push(`- #${issue.number} ${finding.title}`);
+			} catch {
+				opened.push(`- not opened: ${finding.title}`);
+			}
+		}
+
+		await this.closeIssue(taskId, appId, cwd, undefined, auditComment(stripAiAttribution(auditReport(output)), opened, ISSUE_COMMENT_LIMIT));
+	}
+
 	private translateTask(taskId: string, lane: ITaskApp): Promise<void> {
 		const pending = this.translations.get(taskId) ?? (async () => {
 			const task = this.task(taskId);
@@ -999,7 +1045,8 @@ export class TaskEngine {
 			const initiative = this.ports.initiative?.(task);
 			const shared = initiative ? `${briefing.markdown}\n${initiativeBriefingSection(initiative.initiative, initiative.tasks, task.id)}` : briefing.markdown;
 			const laneIssue = lane.issue ?? task.issue;
-			const markdown = laneIssue ? `${shared}\n${preflightSection(laneIssue.number)}\n` : shared;
+			const planned = laneIssue ? `${shared}\n${preflightSection(laneIssue.number)}\n` : shared;
+			const markdown = this.isAudit(taskId) ? `${planned}\n${auditSection()}\n` : planned;
 
 			prompt = feedback ? `${markdown}\n# Previous attempt\n\n${feedback}\n` : markdown;
 			lane = await this.setLane(taskId, appId, current => ({ ...current, briefing: markdown }));
@@ -1489,6 +1536,13 @@ export class TaskEngine {
 		await this.record(taskId, appId, LaneStage.Commit, { output: commits.map(commit => `${commit.sha.slice(0, 8)} ${commit.subject}`).join('\n') });
 
 		const agentOutput = lane.stages?.filter(record => record.stage === LaneStage.Agent && record.output).pop()?.output ?? '';
+
+		if (this.isAudit(taskId)) {
+			await this.record(taskId, appId, LaneStage.Commit, { output: 'Audit finished' });
+			await this.finishAudit(taskId, appId, app.repo, agentOutput);
+
+			return LaneStage.Merged;
+		}
 
 		if (!commits.length && !dirty && NO_CHANGES_MARKER.test(agentOutput)) {
 			await this.record(taskId, appId, LaneStage.Commit, { output: agentOutput.match(NO_CHANGES_MARKER)![0] });
