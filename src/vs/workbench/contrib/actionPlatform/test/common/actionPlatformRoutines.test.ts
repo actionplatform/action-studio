@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ITask, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
-import { buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, validateRoutine } from '../../common/actionPlatformRoutines.js';
+import { cronFromSpec, effectivePowers, groupAppChoices, routineSearchMatches, specFromCron, buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, validateRoutine } from '../../common/actionPlatformRoutines.js';
 
 suite('ActionPlatform routines', () => {
 
@@ -125,5 +125,32 @@ suite('ActionPlatform routines', () => {
 
 	test('a schedule that equals a preset is named by it', () => {
 		assert.deepStrictEqual([cronPresetId('0 2 * * *'), cronPresetId(' 0 * * * * '), cronPresetId('*/5 * * * *')], ['daily', 'hourly', undefined]);
+	});
+
+	test('a cron expression maps to a visual schedule and back', () => {
+		const cases = ['15 * * * *', '0 2 * * *', '30 9 * * 1-5', '0 8 * * 1', '*/5 * * * *', '0 2 1 * *', 'bad'];
+
+		assert.deepStrictEqual(cases.map(cron => specFromCron(cron).frequency), ['hourly', 'daily', 'weekdays', 'weekly', 'custom', 'custom', 'custom']);
+		assert.deepStrictEqual(cases.slice(0, 4).map(cron => cronFromSpec(specFromCron(cron))), cases.slice(0, 4));
+		assert.deepStrictEqual([specFromCron('30 9 * * 1-5').hour, specFromCron('30 9 * * 1-5').minute, specFromCron('0 8 * * 0').weekday, cronFromSpec(specFromCron('*/5 * * * *'))], [9, 30, 0, '*/5 * * * *']);
+	});
+
+	test('shipping is dropped unless the autonomy is full', () => {
+		const powers = { issues: true, fix: true, pullRequest: true, ship: true };
+
+		assert.deepStrictEqual([effectivePowers(powers, 'safe').ship, effectivePowers(powers, 'ask').ship, effectivePowers(powers, 'full').ship, effectivePowers(powers, 'safe').issues], [false, false, true, true]);
+	});
+
+	test('routine search ignores case and blank queries', () => {
+		assert.deepStrictEqual([routineSearchMatches({ name: 'CI failure triage' }, 'ci F'), routineSearchMatches({ name: 'Weekly' }, ' '), routineSearchMatches({ name: 'Weekly' }, 'x')], [true, true, false]);
+	});
+
+	test('app choices are grouped by project and filtered by app or project', () => {
+		const choices = [{ key: 'w/b', project: 'web', app: 'next' }, { key: 'a/j', project: 'automation', app: 'job' }, { key: 'w/a', project: 'web', app: 'api' }];
+
+		assert.deepStrictEqual(groupAppChoices(choices, '').map(group => [group.project, group.apps.map(app => app.app)]), [['automation', ['job']], ['web', ['api', 'next']]]);
+		assert.deepStrictEqual(groupAppChoices(choices, 'WEB / n').length, 0);
+		assert.deepStrictEqual(groupAppChoices(choices, 'job').map(group => group.project), ['automation']);
+		assert.deepStrictEqual(groupAppChoices(choices, 'web', 2).map(group => group.apps.length), [2]);
 	});
 });
