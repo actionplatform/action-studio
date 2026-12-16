@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.17]
+
+### Fixed
+- The Routines editor no longer leaves large gaps between fields, the title no longer overlaps its subtitle, sidebar rows keep their action button on the same line and every button uses the editor font.
+
 ## [1.150.0-action.16]
 
 ### Changed
