@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { AGENT_CLIS, AgentCliId, gitSupportsWorktrees, ICliDetection, IToolDetection } from '../../../../platform/actionPlatformRequest/common/actionPlatformAgentProcess.js';
+import { AutonomyLevel, normalizeAutonomy } from './actionPlatformAutonomy.js';
 import { IRouteCandidate } from './contextEngine/router.js';
 
 export const QUICK_SETUP_DONE_KEY = 'actionPlatform.quickSetup.done';
@@ -24,6 +25,8 @@ export const enum ActionPlatformTaskSettings {
 	AutoDeploy = 'actionPlatform.tasks.autoDeploy',
 	DeployScope = 'actionPlatform.tasks.deployScope',
 	TokenBudget = 'actionPlatform.tasks.tokenBudget',
+	MinuteBudget = 'actionPlatform.tasks.minuteBudget',
+	Autonomy = 'actionPlatform.tasks.autonomy',
 	DefaultProvider = 'actionPlatform.agents.defaultProvider',
 	Models = 'actionPlatform.agents.models',
 	MaxParallel = 'actionPlatform.agents.maxParallel',
@@ -60,6 +63,8 @@ export interface ITaskDefaults {
 	readonly autoDeploy: boolean;
 	readonly deployScope: string;
 	readonly tokenBudget: number;
+	readonly minuteBudget: number;
+	readonly autonomy: AutonomyLevel;
 	readonly permissionPolicy: PermissionPolicy;
 	readonly timeoutMinutes: number;
 	readonly briefingTokenBudget: number;
@@ -86,6 +91,8 @@ export const RECOMMENDED_SETTINGS: Readonly<Record<ActionPlatformTaskSettings, u
 	[ActionPlatformTaskSettings.AutoDeploy]: true,
 	[ActionPlatformTaskSettings.DeployScope]: '',
 	[ActionPlatformTaskSettings.TokenBudget]: 0,
+	[ActionPlatformTaskSettings.MinuteBudget]: 0,
+	[ActionPlatformTaskSettings.Autonomy]: 'full',
 	[ActionPlatformTaskSettings.DefaultProvider]: '',
 	[ActionPlatformTaskSettings.Models]: {},
 	[ActionPlatformTaskSettings.MaxParallel]: 3,
@@ -180,6 +187,8 @@ export function resolveDefaults(read: SettingsReader, clis: readonly ICliDetecti
 		autoDeploy: autonomous || read(ActionPlatformTaskSettings.AutoDeploy) !== false,
 		deployScope: asString(read(ActionPlatformTaskSettings.DeployScope), ''),
 		tokenBudget: asNumber(read(ActionPlatformTaskSettings.TokenBudget), 0, 0, 1_000_000_000),
+		minuteBudget: asNumber(read(ActionPlatformTaskSettings.MinuteBudget), 0, 0, 10_080),
+		autonomy: normalizeAutonomy(read(ActionPlatformTaskSettings.Autonomy)),
 		permissionPolicy: autonomous ? 'allowAll' : policy === 'strict' || policy === 'allowAll' ? policy : 'recommended',
 		timeoutMinutes: asNumber(read(ActionPlatformTaskSettings.TimeoutMinutes), 60, 1, 24 * 60),
 		briefingTokenBudget: asNumber(read(ActionPlatformTaskSettings.BriefingTokenBudget), 12000, 500, 200000),

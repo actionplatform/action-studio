@@ -7,6 +7,7 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { IWorktreeEntry } from '../../../../platform/actionPlatformRequest/common/actionPlatformGit.js';
 import { IAgentUsage, IToolCall } from './actionPlatformAgents.js';
+import { autonomyGates, isRepeatedFailure, taskElapsedMinutes } from './actionPlatformAutonomy.js';
 import { buildBriefing, estimateTokens, IBriefingNote, memorySection, parseContextUpdates } from './actionPlatformBriefing.js';
 import { ITaskDefaults } from './actionPlatformDefaults.js';
 import { buildReviewPrompt, parseReleaseVersion, parseReviewResult } from './actionPlatformAutomation.js';
@@ -462,15 +463,20 @@ export class TaskEngine {
 					return this.setLane(taskId, appId, current => ({ ...current, status: 'done' }));
 				}
 
-				if (pipeline?.ask?.includes(lane.stage) && !lane.approvedGates?.includes(lane.stage)) {
+				if (this.gates(taskId).includes(lane.stage) && !lane.approvedGates?.includes(lane.stage)) {
 					return this.setLane(taskId, appId, current => ({ ...current, status: 'waiting', blockedReason: `Waiting for your approval before ${lane.stage}` }));
 				}
 
 				let next: LaneStage;
 
 				try {
+					this.checkMinutes(taskId);
 					next = await this.reconciledStage(taskId, appId, lane.stage) ?? await this.runStage(taskId, appId, lane.stage, token);
 				} catch (err) {
+					if (err instanceof TaskEngineError && !err.blocked && err.kind !== 'user' && isRepeatedFailure(lane, lane.stage, err.message)) {
+						throw new TaskEngineError('policy', `Stuck at ${lane.stage}: the same failure came back after the agent tried to fix it.\n${err.message.split('\n')[0]}`, true);
+					}
+
 					if (!await this.selfHeal(taskId, appId, err, token)) {
 						throw err;
 					}
@@ -489,6 +495,20 @@ export class TaskEngine {
 			await this.record(taskId, appId, lane.stage, { status: 'failed', error: { kind: error.kind, message: error.message } });
 
 			return this.setLane(taskId, appId, current => ({ ...current, status: laneStatusFor(error.kind, error.blocked), blockedReason: error.message }));
+		}
+	}
+
+	private gates(taskId: string): readonly LaneStage[] {
+		const task = this.task(taskId);
+
+		return [...task.pipeline?.ask ?? [], ...autonomyGates(task.autonomy ?? this.ports.defaults().autonomy)];
+	}
+
+	private checkMinutes(taskId: string): void {
+		const budget = this.ports.defaults().minuteBudget;
+
+		if (budget && taskElapsedMinutes(this.task(taskId), Date.now()) >= budget) {
+			throw new TaskEngineError('policy', `The task reached its time budget of ${budget} minutes. Raise actionPlatform.tasks.minuteBudget to continue.`, true);
 		}
 	}
 

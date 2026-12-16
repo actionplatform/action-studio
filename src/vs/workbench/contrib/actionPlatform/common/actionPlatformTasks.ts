@@ -5,6 +5,7 @@
 
 import { localize } from '../../../../nls.js';
 import { AgentCliId } from '../../../../platform/actionPlatformRequest/common/actionPlatformAgentProcess.js';
+import { AutonomyLevel } from './actionPlatformAutonomy.js';
 import { ITaskDefaults } from './actionPlatformDefaults.js';
 
 export const TASK_SCHEMA_VERSION = 2;
@@ -147,6 +148,7 @@ export interface ITask {
 	readonly issue?: { readonly number: number; readonly url: string };
 	readonly createIssue?: boolean;
 	readonly pipeline?: ITaskPipeline;
+	readonly autonomy?: AutonomyLevel;
 	readonly defaultsSnapshot: Partial<ITaskDefaults>;
 	readonly archived: boolean;
 }

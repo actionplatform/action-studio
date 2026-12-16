@@ -70,6 +70,7 @@ export interface IActionPlatformTaskEngine {
 	readonly onDidChangePause: Event<void>;
 	send(taskIds: readonly string[]): Promise<void>;
 	stop(taskIds: readonly string[], appId?: string): Promise<void>;
+	stopAll(): Promise<void>;
 	retry(taskIds: readonly string[], appId?: string): Promise<void>;
 	requestChanges(taskId: string, text: string): Promise<void>;
 	sendInput(taskId: string, appId: string, text: string): Promise<boolean>;
@@ -840,6 +841,10 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 		}
 	}
 
+	stopAll(): Promise<void> {
+		return this.stop(this.tasks.tasks.map(task => task.id));
+	}
+
 	async retry(taskIds: readonly string[], appId?: string): Promise<void> {
 		for (const id of taskIds) {
 			for (const lane of this.tasks.get(id)?.apps ?? []) {
@@ -1066,6 +1071,16 @@ registerAction2(class extends Action2 {
 
 	run(accessor: ServicesAccessor, taskIds: unknown, appId?: string): Promise<void> {
 		return accessor.get(IActionPlatformTaskEngine).stop(ids(taskIds), appId);
+	}
+});
+
+registerAction2(class extends Action2 {
+	constructor() {
+		super({ id: 'actionPlatform.tasks.stopAll', title: localize2('actionPlatform.stopAllTasks', "Stop All Running Tasks"), category, f1: true });
+	}
+
+	run(accessor: ServicesAccessor): Promise<void> {
+		return accessor.get(IActionPlatformTaskEngine).stopAll();
 	}
 });
 
