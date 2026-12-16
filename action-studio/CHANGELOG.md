@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.15]
+
+### Added
+- Routines: a Routines sidebar and page to register a cron schedule with a prompt. Each run creates a task that decides, implements, opens issues and fixes problems on its own, within the autonomy level and permissions you set. Runs only while Action Studio is open.
+- Skills per routine: pick from your library, search and install from the hub, choose an installed skill, type a name, or write one in place and edit a copy of an installed one.
+
 ## [1.150.0-action.14]
 
 ### Fixed

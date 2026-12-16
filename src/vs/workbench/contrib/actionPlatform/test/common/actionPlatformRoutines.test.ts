@@ -1,0 +1,129 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { ITask, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
+import { buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, validateRoutine } from '../../common/actionPlatformRoutines.js';
+
+suite('ActionPlatform routines', () => {
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('cron accepts lists, ranges and steps and rejects the rest', () => {
+		assert.deepStrictEqual(
+			['0 2 * * *', '*/15 9-17 * * 1-5', '0,30 * * * *', '61 * * * *', '* * *', '0 25 * * *', '*/0 * * * *'].map(value => !!parseCron(value)),
+			[true, true, true, false, false, false, false]
+		);
+	});
+
+	test('next run is the first matching minute after now', () => {
+		const from = new Date(2026, 11, 16, 10, 20, 30).getTime();
+
+		assert.deepStrictEqual([
+			nextCronRun('0 * * * *', from) === new Date(2026, 11, 16, 11, 0, 0).getTime(),
+			nextCronRun('0 2 * * *', from) === new Date(2026, 11, 17, 2, 0, 0).getTime(),
+			nextCronRun('*/30 * * * *', from) === new Date(2026, 11, 16, 10, 30, 0).getTime(),
+			nextCronRun('0 9 * * 1', from) === new Date(2026, 11, 21, 9, 0, 0).getTime(),
+			nextCronRun('nope', from),
+		], [true, true, true, true, undefined]);
+	});
+
+	test('a routine is due only when active, not archived and its time passed', () => {
+		assert.deepStrictEqual([
+			isRoutineDue({ active: true, archived: false, nextRunAt: 10 }, 10),
+			isRoutineDue({ active: false, archived: false, nextRunAt: 10 }, 10),
+			isRoutineDue({ active: true, archived: true, nextRunAt: 10 }, 10),
+			isRoutineDue({ active: true, archived: false, nextRunAt: 11 }, 10),
+			isRoutineDue({ active: true, archived: false }, 10),
+		], [true, false, false, false, false]);
+	});
+
+	test('ids continue after the highest one', () => {
+		assert.deepStrictEqual([nextRoutineId([]), nextRoutineId(['R-2', 'R-10', 'x'])], ['R-1', 'R-11']);
+	});
+
+	test('the pipeline follows what the routine may do', () => {
+		assert.deepStrictEqual([
+			routinePipelinePreset({ ...DEFAULT_POWERS, ship: true }, 'full'),
+			routinePipelinePreset({ ...DEFAULT_POWERS, ship: true }, 'safe'),
+			routinePipelinePreset({ issues: true, fix: true, pullRequest: false, ship: false }, 'safe'),
+			routinePipelinePreset({ issues: true, fix: false, pullRequest: false, ship: false }, 'safe'),
+		], ['full', 'pullRequest', 'agentOnly', 'audit']);
+	});
+
+	test('the description carries the prompt, named skills, inline skills and the permissions', () => {
+		const text = buildRoutineDescription({
+			prompt: 'Audit the app.',
+			skills: [{ kind: 'named', name: 'repo-audit' }, { kind: 'inline', name: 'triage', description: 'Keep noise low', body: 'Fix only what a test proves.' }],
+			powers: { issues: true, fix: false, pullRequest: false, ship: true },
+			autonomy: 'safe',
+		});
+
+		assert.deepStrictEqual([
+			text.startsWith('Audit the app.'),
+			text.includes('`repo-audit`'),
+			text.includes('## Skill: triage') && text.includes('Use it when: Keep noise low') && text.includes('Fix only what a test proves.'),
+			text.includes('create issues') && !text.includes('merge and release') && !text.includes('open pull requests'),
+		], [true, true, true, true]);
+	});
+
+	test('validation names the first problem', () => {
+		const base = { name: 'n', prompt: 'p', cron: '0 2 * * *', appKeys: ['a'], skills: [] };
+
+		assert.deepStrictEqual([
+			validateRoutine(base),
+			validateRoutine({ ...base, name: ' ' }),
+			validateRoutine({ ...base, prompt: '' }),
+			validateRoutine({ ...base, prompt: '', skills: [{ kind: 'named', name: 'repo-audit' }] }),
+			validateRoutine({ ...base, cron: 'x' }),
+			validateRoutine({ ...base, appKeys: [] }),
+			validateRoutine({ ...base, skills: [{ kind: 'inline', name: 'a b', description: '', body: 'x' }] }),
+			validateRoutine({ ...base, skills: [{ kind: 'inline', name: 'ok', description: '', body: ' ' }] }),
+		], [undefined, 'name', 'prompt', undefined, 'cron', 'apps', 'skill', 'skill']);
+	});
+
+	test('normalizing fills defaults and keeps only the latest runs', () => {
+		const runs = Array.from({ length: 25 }, (_, index) => ({ at: index, outcome: 'queued' as const, taskIds: [], detail: '' }));
+		const routine: IRoutine = normalizeRoutine({ id: 'R-1', name: 'n', runs, maxTasks: 0 });
+
+		assert.deepStrictEqual([routine.runs.length, routine.runs[0].at, routine.maxTasks, routine.active, routine.autonomy, routine.powers], [20, 5, 1, false, 'safe', DEFAULT_POWERS]);
+	});
+
+	test('hub search output is read from a boxed table', () => {
+		const output = [
+			'┏━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┓',
+			'┃ slug     ┃ latest ┃ description        ┃',
+			'┡━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━┩',
+			'│ repo-audit │ 1.4.0 │ Deep audit for bugs │',
+			'│ git-flow   │ 0.2.1 │ Branch rules        │',
+			'└──────────┴────────┴────────────────────┘',
+		].join('\n');
+
+		assert.deepStrictEqual(parseHubSearch(output), [
+			{ slug: 'repo-audit', version: '1.4.0', description: 'Deep audit for bugs' },
+			{ slug: 'git-flow', version: '0.2.1', description: 'Branch rules' },
+		]);
+		assert.deepStrictEqual(parseHubSearch(''), []);
+	});
+
+	const laneTask = (status: 'running' | 'waiting' | 'done', archived = false): ITask => ({ id: 'T-1', schemaVersion: TASK_SCHEMA_VERSION, title: 't', description: 'd', organizationId: 'o', projectId: 'p', apps: [{ appId: 'a', appName: 'A', stage: 'agent', status, provider: 'claude' } as unknown as ITask['apps'][number]], state: TaskState.Running, createdAt: 1, updatedAt: 1, createdBy: 'routine:R-1', defaultsSnapshot: {}, archived });
+
+	test('status comes from the latest task of the routine', () => {
+		assert.deepStrictEqual([
+			routineStatus({ id: 'R-1', active: false }, [laneTask('running')]),
+			routineStatus({ id: 'R-1', active: true }, [laneTask('running')]),
+			routineStatus({ id: 'R-1', active: true }, [laneTask('waiting')]),
+			routineStatus({ id: 'R-1', active: true }, [laneTask('done')]),
+			routineStatus({ id: 'R-1', active: true }, [laneTask('running', true)]),
+			routineStatus({ id: 'R-2', active: true }, [laneTask('running')]),
+		], ['paused', 'running', 'needs', 'active', 'active', 'active']);
+		assert.deepStrictEqual([routineMatchesFilter('needs', 'all'), routineMatchesFilter('needs', 'needs'), routineMatchesFilter('active', 'paused')], [true, true, false]);
+	});
+
+	test('a schedule that equals a preset is named by it', () => {
+		assert.deepStrictEqual([cronPresetId('0 2 * * *'), cronPresetId(' 0 * * * * '), cronPresetId('*/5 * * * *')], ['daily', 'hourly', undefined]);
+	});
+});

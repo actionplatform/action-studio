@@ -87,6 +87,7 @@ export interface IActionPlatformTaskEngine {
 	resume(taskIds: readonly string[], appId?: string): Promise<void>;
 	laneRepository(taskId: string, appId: string): { readonly repo: string; readonly defaultBranch: string } | undefined;
 	resumeInterrupted(): void;
+	runCli(cwd: string, argv: readonly string[], timeoutMs?: number): Promise<{ readonly code: number; readonly output: string }>;
 }
 
 function laneKey(taskId: string, appId: string): string {
@@ -293,12 +294,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				appRef: (task, appId) => this.backend.mode === 'local' ? '' : this.registryId(task, appId),
 				available: async () => this.backend.mode !== 'local' || cliFeaturesEnabled(await this.platform.cliResolution().catch(() => undefined)),
 				profile: cwd => this.cliProfile(cwd),
-				run: async (cwd, argv, timeoutMs) => {
-					const profile = await this.cliProfile(cwd);
-					const result = await this.platform.runCommand({ cwd, argv: profile && argv[0] === 'action-platform' ? [argv[0], '--profile', profile, ...argv.slice(1)] : [...argv], timeoutMs });
-
-					return { code: result.code ?? 1, output: result.output };
-				},
+				run: (cwd, argv, timeoutMs) => this.runCli(cwd, argv, timeoutMs),
 				pullRequestMerged: async (task, appId, number) => {
 					const entry = this.workspaces.apps().find(candidate => candidate.app.id === appId && candidate.project.id === task.projectId);
 
@@ -356,6 +352,13 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				return result.code === 0 ? parsePlan(result.output) : undefined;
 			},
 		};
+	}
+
+	async runCli(cwd: string, argv: readonly string[], timeoutMs?: number): Promise<{ readonly code: number; readonly output: string }> {
+		const profile = await this.cliProfile(cwd);
+		const result = await this.platform.runCommand({ cwd, argv: profile && argv[0] === 'action-platform' ? [argv[0], '--profile', profile, ...argv.slice(1)] : [...argv], timeoutMs });
+
+		return { code: result.code ?? 1, output: result.output };
 	}
 
 	private cliProfile(cwd: string): Promise<string | undefined> {
