@@ -4,6 +4,15 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.19]
+
+### Changed
+- Workspaces page: one grouped, expandable table with a shared column grid, search, filters and keyboard navigation; the Organizations sidebar lists projects and focuses them in the page.
+- Tasks sidebar: two-line rows with the routine name and run time, status icons and a full-title tooltip.
+- Task details: compact header, collapsible instructions, one result summary, an applications table, and an always-horizontal pipeline that groups stages when the editor is narrow.
+- Task Output: compact toolbar, aligned timestamps with type icons, rendered Markdown, code and diffs, grouped repeated events, search highlighting and scroll that never jumps while reading.
+- Routines: sidebar counts and states, a metrics strip, a run timeline, a two-column form with an app multiselect and an inline Skills section.
+
 ## [1.150.0-action.18]
 
 ### Added
