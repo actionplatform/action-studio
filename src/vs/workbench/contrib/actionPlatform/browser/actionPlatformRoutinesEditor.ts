@@ -30,7 +30,7 @@ import { EditorInput } from '../../../common/editor/editorInput.js';
 import { IEditorGroup } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { AUTONOMY_LEVELS, AutonomyLevel } from '../common/actionPlatformAutonomy.js';
-import { DEFAULT_MAX_TASKS, DEFAULT_POWERS, IHubItem, IRoutine, IRoutinePowers, nextCronRun, parseCron, routineStatus, RoutineSkill, routineTasks, SCHEDULE_PRESETS, validateRoutine } from '../common/actionPlatformRoutines.js';
+import { cronFromSpec, DEFAULT_MAX_TASKS, DEFAULT_POWERS, effectivePowers, groupAppChoices, IAppChoice, IHubItem, IRoutine, IRoutinePowers, IScheduleSpec, nextCronRun, parseCron, routineStatus, RoutineSkill, routineTasks, SCHEDULE_FREQUENCIES, ScheduleFrequency, specFromCron, validateRoutine } from '../common/actionPlatformRoutines.js';
 import { ActionPlatformTaskInput } from './actionPlatformMissionControlEditor.js';
 import { button } from './actionPlatformMissionControlParts.js';
 import { nextRunLabel, scheduleLabel, statusLabel } from './actionPlatformRoutineParts.js';
@@ -74,8 +74,11 @@ export class ActionPlatformRoutineInput extends EditorInput {
 
 	readonly resource = undefined;
 
-	constructor(readonly routineId: string, private name = '') {
+	startEditing = false;
+
+	constructor(readonly routineId: string, private name = '', startEditing = false) {
 		super();
+		this.startEditing = startEditing;
 	}
 
 	override get capabilities(): EditorInputCapabilities {
@@ -100,7 +103,7 @@ export class ActionPlatformRoutineInput extends EditorInput {
 }
 
 function emptyDraft(): IDraft {
-	return { id: undefined, name: '', prompt: '', cron: SCHEDULE_PRESETS[1].cron, appKeys: [], skills: [], autonomy: 'safe', powers: DEFAULT_POWERS, maxTasks: DEFAULT_MAX_TASKS, skipIfActive: true };
+	return { id: undefined, name: '', prompt: '', cron: '0 2 * * *', appKeys: [], skills: [], autonomy: 'safe', powers: DEFAULT_POWERS, maxTasks: DEFAULT_MAX_TASKS, skipIfActive: true };
 }
 
 function draftOf(routine: IRoutine): IDraft {
@@ -127,6 +130,14 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 	private routineId = 'new';
 	private editing = false;
 	private draft: IDraft = emptyDraft();
+	private snapshot = '';
+	private attempted = false;
+	private freqOverride: ScheduleFrequency | undefined;
+	private skillsOpen = false;
+	private cronOpen = false;
+	private saving = false;
+	private promptExpanded = false;
+	private scroller: HTMLElement | undefined;
 	private skillTab: SkillTab = 'library';
 	private write: IWriteDraft = { name: '', description: '', body: '', save: true };
 	private hubQuery = '';
@@ -135,7 +146,6 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 	private hubError: string | undefined;
 	private installed: IInstalledSkill[] | undefined;
 	private nameInput = '';
-	private error: string | undefined;
 	private notice: string | undefined;
 	private readonly renderStore = this._register(new MutableDisposable<DisposableStore>());
 	private readonly renderScheduler = this._register(new RunOnceScheduler(() => this.render(), 100));
@@ -165,15 +175,26 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 	override async setInput(input: ActionPlatformRoutineInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
 		await super.setInput(input, options, context, token);
 
+		await Promise.all([this.routines.ready, this.tasks.ready]);
+
 		if (this.routineId !== input.routineId || this.routineId === 'new') {
 			this.routineId = input.routineId;
-			this.editing = input.routineId === 'new';
-			this.draft = emptyDraft();
-			this.error = undefined;
 			this.notice = undefined;
+
+			if (input.routineId === 'new') {
+				this.startEditing(emptyDraft());
+			} else {
+				this.editing = false;
+			}
 		}
 
-		await Promise.all([this.routines.ready, this.tasks.ready]);
+		const existing = input.routineId === 'new' ? undefined : this.routines.get(input.routineId);
+
+		if (input.startEditing && existing) {
+			input.startEditing = false;
+			this.startEditing(draftOf(existing));
+		}
+
 		this.render();
 	}
 
@@ -210,7 +231,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 
 		const store = new DisposableStore();
-		const scroll = root.scrollTop;
+		const scroll = this.editing ? this.scroller?.scrollTop ?? 0 : root.scrollTop;
 
 		this.renderStore.value = store;
 		clearNode(root);
@@ -229,7 +250,11 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			this.renderDetail(append(root, $('.ap-rt-detail')), store, routine);
 		}
 
-		root.scrollTop = scroll;
+		root.scrollTop = this.editing ? 0 : scroll;
+
+		if (this.editing && this.scroller) {
+			this.scroller.scrollTop = scroll;
+		}
 	}
 
 	private renderDetail(page: HTMLElement, store: DisposableStore, routine: IRoutine): void {
@@ -252,9 +277,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}));
 		button(actions, '.ap-rt-btn', routine.active ? localize('actionPlatform.routine.pause', "Pause") : localize('actionPlatform.routine.resume', "Resume"), store, () => this.run(() => this.routines.update(routine.id, current => ({ ...current, active: !current.active }))));
 		button(actions, '.ap-rt-btn', localize('actionPlatform.routine.edit', "Edit"), store, () => {
-			this.draft = draftOf(routine);
-			this.editing = true;
-			this.error = undefined;
+			this.startEditing(draftOf(routine));
 			this.render();
 		});
 		button(actions, '.ap-rt-btn', localize('actionPlatform.routine.archive', "Archive"), store, () => this.run(async () => {
@@ -353,83 +376,135 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 	}
 
-	private renderForm(page: HTMLElement, store: DisposableStore, existing: IRoutine | undefined): void {
-		const draft = this.draft;
-		const head = append(page, $('.ap-rt-head'));
+	private startEditing(draft: IDraft): void {
+		this.draft = draft;
+		this.snapshot = JSON.stringify(draft);
+		this.editing = true;
+		this.attempted = false;
+		this.freqOverride = undefined;
+		this.skillsOpen = false;
+		this.cronOpen = false;
+		this.saving = false;
+	}
 
-		append(append(head, $('.ap-rt-title')), $('h1')).textContent = existing ? localize('actionPlatform.routine.editTitle', "Edit Routine") : localize('actionPlatform.routine.newTitle', "New Routine");
+	private isDirty(): boolean {
+		return JSON.stringify(this.draft) !== this.snapshot;
+	}
 
-		const name = append(this.field(page, localize('actionPlatform.routine.name', "Name")), $('input')) as HTMLInputElement;
+	private async leaveForm(existing: IRoutine | undefined): Promise<void> {
+		if (this.isDirty()) {
+			const { confirmed } = await this.dialogService.confirm({ message: localize('actionPlatform.routine.discardConfirm', "Discard your changes?"), detail: localize('actionPlatform.routine.discardDetail', "The routine has changes that are not saved."), primaryButton: localize('actionPlatform.routine.discardButton', "Discard") });
 
-		name.value = draft.name;
-		store.add(addDisposableListener(name, EventType.INPUT, () => draft.name = name.value));
+			if (!confirmed) {
+				return;
+			}
+		}
 
-		const prompt = append(this.field(page, localize('actionPlatform.routine.promptLabel', "Prompt: what should the agent decide and do each run")), $('textarea')) as HTMLTextAreaElement;
+		if (existing) {
+			this.editing = false;
+			this.render();
+		} else {
+			await this.group.closeEditor(this.input ?? undefined);
+		}
+	}
 
-		prompt.rows = 6;
-		prompt.value = draft.prompt;
-		store.add(addDisposableListener(prompt, EventType.INPUT, () => draft.prompt = prompt.value));
-
-		this.renderSchedule(page, store);
-		this.renderApps(page, store);
-		this.renderSkills(page, store);
-		this.renderAutonomy(page, store);
-
-		const limits = append(page, $('.ap-rt-row-fields'));
-		const max = append(this.field(limits, localize('actionPlatform.routine.maxTasks', "Max tasks per run")), $('input')) as HTMLInputElement;
-
-		max.type = 'number';
-		max.min = '1';
-		max.value = String(draft.maxTasks);
-		store.add(addDisposableListener(max, EventType.INPUT, () => draft.maxTasks = Math.max(1, Math.floor(Number(max.value)) || 1)));
-
-		const skip = append(append(limits, $('label.ap-rt-check')), $('input')) as HTMLInputElement;
-
-		skip.type = 'checkbox';
-		skip.checked = draft.skipIfActive;
-		store.add(addDisposableListener(skip, EventType.CHANGE, () => draft.skipIfActive = skip.checked));
-		append(skip.parentElement!, $('span')).textContent = localize('actionPlatform.routine.skipIfActive', "Skip if the last run is still active");
-
-		const error = append(page, $('.ap-rt-error'));
+	private fieldError(parent: HTMLElement, problem: string | undefined, key: string): void {
+		const error = append(parent, $('.ap-rt-field-error'));
 
 		error.setAttribute('role', 'alert');
-		error.textContent = this.error ?? '';
+		error.textContent = this.attempted && problem === key ? this.problemText(key) : '';
+	}
 
-		const actions = append(page, $('.ap-rt-actions.footer'));
+	private sectionTitle(parent: HTMLElement, icon: ThemeIcon, text: string): HTMLElement {
+		const head = append(parent, $('.ap-rt-section-head'));
+
+		append(head, $(`span.ap-rt-section-icon${ThemeIcon.asCSSSelector(icon)}`)).setAttribute('aria-hidden', 'true');
+		append(head, $('h2')).textContent = text;
+
+		return head;
+	}
+
+	private renderForm(page: HTMLElement, store: DisposableStore, existing: IRoutine | undefined): void {
+		const draft = this.draft;
+		const problem = validateRoutine(draft);
+		const scroll = this.scroller = append(page, $('.ap-rt-scroll'));
+		const head = append(scroll, $('.ap-rt-form-head'));
+
+		append(head, $('h1')).textContent = existing ? localize('actionPlatform.routine.editTitle', "Edit Routine") : localize('actionPlatform.routine.newTitle', "New Routine");
+		append(head, $('.ap-rt-sub')).textContent = localize('actionPlatform.routine.subtitle', "Schedule an agent to work across your apps.");
+
+		const grid = append(scroll, $('.ap-rt-grid'));
+		const main = append(grid, $('.ap-rt-main'));
+		const side = append(grid, $('.ap-rt-aside'));
+
+		const nameField = this.field(main, localize('actionPlatform.routine.name', "Name"));
+		const name = append(nameField, $('input')) as HTMLInputElement;
+
+		name.value = draft.name;
+		name.placeholder = localize('actionPlatform.routine.namePlaceholder', "e.g. Nightly dependency review");
+		name.classList.toggle('invalid', this.attempted && problem === 'name');
+		store.add(addDisposableListener(name, EventType.INPUT, () => draft.name = name.value));
+		this.fieldError(nameField, problem, 'name');
+
+		this.renderPrompt(main, store, problem);
+		this.renderApps(main, store, problem);
+		this.renderSkills(main, store, problem);
+		this.renderSchedule(side, store, problem);
+		this.renderAutonomy(side, store);
+		this.renderPermissions(side, store);
+		this.renderLimits(side, store);
+
+		const footer = append(page, $('.ap-rt-footer'));
+		const left = append(footer, $('.ap-rt-footer-side'));
+		const right = append(footer, $('.ap-rt-footer-side'));
+		const buttons: HTMLButtonElement[] = [];
 		const save = (active: boolean) => this.run(async () => {
-			const problem = validateRoutine(draft);
+			if (this.saving) {
+				return;
+			}
 
-			if (problem) {
-				this.error = this.problemText(problem);
-				this.render();
+			this.attempted = true;
+
+			if (validateRoutine(draft)) {
+						this.render();
 
 				return;
 			}
 
-			const saved = existing
-				? await this.routines.update(existing.id, current => ({ ...current, name: draft.name.trim(), prompt: draft.prompt, cron: draft.cron.trim(), appKeys: draft.appKeys, skills: draft.skills, autonomy: draft.autonomy, powers: draft.powers, maxTasks: draft.maxTasks, skipIfActive: draft.skipIfActive }))
-				: await this.routines.create({ name: draft.name.trim(), prompt: draft.prompt, cron: draft.cron.trim(), appKeys: draft.appKeys, skills: draft.skills, autonomy: draft.autonomy, powers: draft.powers, maxTasks: draft.maxTasks, skipIfActive: draft.skipIfActive, active });
+			this.saving = true;
+			buttons.forEach(entry => entry.disabled = true);
 
-			this.error = undefined;
-			this.editing = false;
-			this.routineId = saved.id;
-			await this.editorService.openEditor(new ActionPlatformRoutineInput(saved.id, saved.name), { pinned: true });
+			const fields = { name: draft.name.trim(), prompt: draft.prompt, cron: draft.cron.trim(), appKeys: draft.appKeys, skills: draft.skills, autonomy: draft.autonomy, powers: effectivePowers(draft.powers, draft.autonomy), maxTasks: draft.maxTasks, skipIfActive: draft.skipIfActive };
 
-			if (!existing) {
-				await this.group.closeEditor(this.input ?? undefined);
+			try {
+				const saved = existing
+					? await this.routines.update(existing.id, current => ({ ...current, ...fields }))
+					: await this.routines.create({ ...fields, active });
+
+				this.snapshot = JSON.stringify(draft);
+				this.editing = false;
+				this.routineId = saved.id;
+				await this.editorService.openEditor(new ActionPlatformRoutineInput(saved.id, saved.name), { pinned: true });
+
+				if (!existing) {
+					await this.group.closeEditor(this.input ?? undefined);
+				}
+			} finally {
+				this.saving = false;
+				buttons.forEach(entry => entry.disabled = false);
 			}
 		});
 
+		button(left, '.ap-rt-btn.tertiary', localize('actionPlatform.routine.cancel', "Cancel"), store, () => this.leaveForm(existing));
+
 		if (existing) {
-			button(actions, '.ap-rt-btn.primary', localize('actionPlatform.routine.save', "Save"), store, () => save(existing.active));
-			button(actions, '.ap-rt-btn', localize('actionPlatform.routine.cancel', "Cancel"), store, () => {
-				this.editing = false;
-				this.render();
-			});
+			buttons.push(button(right, '.ap-rt-btn.primary', localize('actionPlatform.routine.save', "Save"), store, () => save(existing.active)));
 		} else {
-			button(actions, '.ap-rt-btn.primary', localize('actionPlatform.routine.createActivate', "Create and Activate"), store, () => save(true));
-			button(actions, '.ap-rt-btn', localize('actionPlatform.routine.createPaused', "Create as Paused"), store, () => save(false));
+			buttons.push(button(right, '.ap-rt-btn', localize('actionPlatform.routine.createPaused', "Create as Paused"), store, () => save(false)));
+			buttons.push(button(right, '.ap-rt-btn.primary', localize('actionPlatform.routine.createActivate', "Create and Activate"), store, () => save(true)));
 		}
+
+		buttons.forEach(entry => entry.disabled = this.saving);
 	}
 
 	private problemText(problem: string): string {
@@ -442,95 +517,171 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 	}
 
-	private renderSchedule(page: HTMLElement, store: DisposableStore): void {
+	private renderPrompt(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
 		const draft = this.draft;
-		const section = append(page, $('.ap-rt-section'));
-		const custom = !SCHEDULE_PRESETS.some(preset => preset.cron === draft.cron.trim());
+		const field = this.field(parent, localize('actionPlatform.routine.promptLabel', "Prompt"));
+		const box = append(field, $('.ap-rt-prompt-box'));
+		const text = append(box, $('textarea')) as HTMLTextAreaElement;
 
-		append(section, $('.ap-rt-label')).textContent = localize('actionPlatform.routine.schedule', "Schedule");
-		this.chips(section, store, [
-			...SCHEDULE_PRESETS.map(preset => ({ label: scheduleLabel(preset.cron), selected: preset.cron === draft.cron.trim(), run: () => { draft.cron = preset.cron; this.render(); } })),
-			{ label: localize('actionPlatform.routine.customCron', "Custom cron"), selected: custom, run: () => { draft.cron = '*/30 * * * *'; this.render(); } },
-		]);
+		text.value = draft.prompt;
+		text.placeholder = localize('actionPlatform.routine.promptPlaceholder', "Describe what the agent should check, decide and do on each run...");
+		box.classList.toggle('expanded', this.promptExpanded);
+		box.classList.toggle('invalid', this.attempted && problem === 'prompt');
+		store.add(addDisposableListener(text, EventType.INPUT, () => draft.prompt = text.value));
 
-		const cron = append(section, $('input.ap-rt-mono')) as HTMLInputElement;
-		const hint = append(section, $('.ap-rt-hint'));
-		const update = () => {
-			const next = parseCron(draft.cron) ? nextCronRun(draft.cron, Date.now()) : undefined;
+		const bar = append(box, $('.ap-rt-prompt-bar'));
+		const expand = button(bar, '.ap-rt-icon-btn', '', store, () => {
+			this.promptExpanded = !this.promptExpanded;
+			box.classList.toggle('expanded', this.promptExpanded);
+			expand.className = `ap-rt-icon-btn ${ThemeIcon.asClassName(this.promptExpanded ? Codicon.screenNormal : Codicon.screenFull)}`;
+			expand.title = this.promptExpanded ? localize('actionPlatform.routine.collapsePrompt', "Collapse Editor") : localize('actionPlatform.routine.expandPrompt', "Expand Editor");
+		});
 
-			hint.textContent = next === undefined ? localize('actionPlatform.routine.cronInvalid', "Not a valid cron expression: minute hour day month weekday.") : localize('actionPlatform.routine.cronNext', "Next run {0}. Runs only while Action Studio is open.", new Date(next).toLocaleString());
-		};
-
-		cron.value = draft.cron;
-		cron.setAttribute('aria-label', localize('actionPlatform.routine.cronLabel', "Cron expression"));
-		store.add(addDisposableListener(cron, EventType.INPUT, () => {
-			draft.cron = cron.value;
-			update();
-		}));
-		update();
+		expand.className = `ap-rt-icon-btn ${ThemeIcon.asClassName(this.promptExpanded ? Codicon.screenNormal : Codicon.screenFull)}`;
+		expand.title = this.promptExpanded ? localize('actionPlatform.routine.collapsePrompt', "Collapse Editor") : localize('actionPlatform.routine.expandPrompt', "Expand Editor");
+		expand.setAttribute('aria-label', expand.title);
+		this.fieldError(field, problem, 'prompt');
 	}
 
-	private renderApps(page: HTMLElement, store: DisposableStore): void {
+	private renderApps(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
 		const draft = this.draft;
-		const section = append(page, $('.ap-rt-section'));
+		const section = append(parent, $('.ap-rt-block'));
+		const head = append(section, $('.ap-rt-block-head'));
 
-		append(section, $('.ap-rt-label')).textContent = localize('actionPlatform.routine.appsLabel', "Apps");
+		append(head, $('h2')).textContent = localize('actionPlatform.routine.appsLabel', "Apps");
 
-		const apps = this.workspaces.apps();
+		const count = append(head, $('span.ap-rt-count'));
+		const choices: IAppChoice[] = this.workspaces.apps().map(app => ({ key: app.key, project: app.project.name, app: app.app.name }));
 
-		if (!apps.length) {
+		if (!choices.length) {
 			append(section, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.noWorkspaceApps', "No apps yet. Sign in and sync a workspace first.");
+			this.fieldError(section, problem, 'apps');
 
 			return;
 		}
 
-		this.chips(section, store, apps.map(app => ({
-			label: `${app.project.name} / ${app.app.name}`,
-			selected: draft.appKeys.includes(app.key),
-			run: () => {
-				draft.appKeys = draft.appKeys.includes(app.key) ? draft.appKeys.filter(key => key !== app.key) : [...draft.appKeys, app.key];
-				this.render();
+		const picker = append(section, $('.ap-rt-picker'));
+		const search = append(picker, $('input')) as HTMLInputElement;
+		const popover = append(picker, $('.ap-rt-popover'));
+		const selected = append(section, $('.ap-rt-selected'));
+		const byKey = new Map(choices.map(choice => [choice.key, choice]));
+		let query = '';
+		let open = false;
+		let active = 0;
+		let options: IAppChoice[] = [];
+
+		search.placeholder = localize('actionPlatform.routine.appsSearch', "Search apps by name or project...");
+		search.setAttribute('role', 'combobox');
+		search.setAttribute('aria-controls', 'ap-rt-apps-list');
+		search.setAttribute('aria-label', search.placeholder);
+		popover.id = 'ap-rt-apps-list';
+		popover.setAttribute('role', 'listbox');
+		popover.setAttribute('aria-multiselectable', 'true');
+
+		const toggle = (key: string) => {
+			draft.appKeys = draft.appKeys.includes(key) ? draft.appKeys.filter(existing => existing !== key) : [...draft.appKeys, key];
+			renderAll();
+		};
+		const renderSelected = () => {
+			clearNode(selected);
+			count.textContent = localize('actionPlatform.routine.appsSelected', "{0} selected", draft.appKeys.length);
+
+			for (const key of draft.appKeys) {
+				const choice = byKey.get(key);
+				const row = append(selected, $('.ap-rt-selected-row'));
+
+				append(row, $(`span${ThemeIcon.asCSSSelector(Codicon.repo)}`)).setAttribute('aria-hidden', 'true');
+				append(row, $('span.ap-rt-selected-project')).textContent = choice?.project ?? key.split('/')[0];
+				append(row, $('span.ap-rt-selected-sep')).textContent = '/';
+				append(row, $('span.ap-rt-selected-app')).textContent = choice?.app ?? key.split('/').pop() ?? key;
+
+				const remove = button(row, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.close).split(' ').join('.')}`, '', store, () => toggle(key));
+
+				remove.title = localize('actionPlatform.routine.removeApp', "Remove");
+				remove.setAttribute('aria-label', localize('actionPlatform.routine.removeAppNamed', "Remove {0}", choice?.app ?? key));
 			}
-		})));
-	}
+		};
+		const renderOptions = () => {
+			let activeRow: HTMLElement | undefined;
 
-	private renderAutonomy(page: HTMLElement, store: DisposableStore): void {
-		const draft = this.draft;
-		const section = append(page, $('.ap-rt-section'));
+			clearNode(popover);
+			popover.classList.toggle('open', open);
+			search.setAttribute('aria-expanded', String(open));
+			options = [];
 
-		append(section, $('.ap-rt-label')).textContent = localize('actionPlatform.routine.autonomyLabel', "Autonomy");
+			if (!open) {
+				return;
+			}
 
-		const grid = append(section, $('.ap-rt-levels'));
+			const groups = groupAppChoices(choices, query);
 
-		for (const level of AUTONOMY_LEVELS) {
-			const card = button(grid, `.ap-rt-level${draft.autonomy === level ? '.selected' : ''}`, '', store, () => {
-				draft.autonomy = level;
-				this.render();
-			});
+			if (!groups.length) {
+				append(popover, $('.ap-rt-hint.pad')).textContent = localize('actionPlatform.routine.appsNone', "No apps match.");
+			}
 
-			append(card, $('span.ap-rt-level-title')).textContent = autonomyLabel(level);
-			append(card, $('span.ap-rt-level-hint')).textContent = autonomyHint(level);
-			card.setAttribute('aria-pressed', String(draft.autonomy === level));
-		}
+			for (const group of groups) {
+				append(popover, $('.ap-rt-group')).textContent = group.project;
 
-		append(section, $('.ap-rt-label')).textContent = localize('actionPlatform.routine.mayLabel', "The agent may");
+				for (const choice of group.apps) {
+					const index = options.push(choice) - 1;
+					const checked = draft.appKeys.includes(choice.key);
+					const row = append(popover, $(`.ap-rt-option${index === active ? '.active' : ''}${checked ? '.checked' : ''}`));
 
-		const powers: readonly (readonly [keyof IRoutinePowers, string])[] = [
-			['issues', localize('actionPlatform.routine.mayIssues', "Create issues")],
-			['fix', localize('actionPlatform.routine.mayFix', "Implement fixes in a worktree")],
-			['pullRequest', localize('actionPlatform.routine.mayPr', "Open pull requests")],
-			['ship', localize('actionPlatform.routine.mayShip', "Merge and release (needs Full)")],
-		];
+					if (index === active) {
+						activeRow = row;
+					}
 
-		for (const [key, label] of powers) {
-			const row = append(section, $('label.ap-rt-check'));
-			const box = append(row, $('input')) as HTMLInputElement;
+					row.setAttribute('role', 'option');
+					row.setAttribute('aria-selected', String(checked));
+					append(row, $(`span${ThemeIcon.asCSSSelector(checked ? Codicon.check : Codicon.blank)}`)).setAttribute('aria-hidden', 'true');
+					append(row, $('span')).textContent = choice.app;
+					store.add(addDisposableListener(row, EventType.MOUSE_DOWN, e => {
+						e.preventDefault();
+						active = index;
+						toggle(choice.key);
+					}));
+				}
+			}
 
-			box.type = 'checkbox';
-			box.checked = draft.powers[key];
-			store.add(addDisposableListener(box, EventType.CHANGE, () => draft.powers = { ...draft.powers, [key]: box.checked }));
-			append(row, $('span')).textContent = label;
-		}
+			activeRow?.scrollIntoView({ block: 'nearest' });
+		};
+		const renderAll = () => {
+			renderSelected();
+			renderOptions();
+		};
+
+		store.add(addDisposableListener(search, EventType.FOCUS, () => {
+			open = true;
+			renderOptions();
+		}));
+		store.add(addDisposableListener(search, EventType.INPUT, () => {
+			query = search.value;
+			active = 0;
+			open = true;
+			renderOptions();
+		}));
+		store.add(addDisposableListener(search, EventType.KEY_DOWN, e => {
+			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				e.preventDefault();
+				open = true;
+				active = options.length ? (active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length : 0;
+				renderOptions();
+			} else if (e.key === 'Enter' && open && options[active]) {
+				e.preventDefault();
+				toggle(options[active].key);
+			} else if (e.key === 'Escape' && open) {
+				e.preventDefault();
+				e.stopPropagation();
+				open = false;
+				renderOptions();
+			}
+		}));
+		store.add(addDisposableListener(search, EventType.BLUR, () => {
+			open = false;
+			renderOptions();
+		}));
+		renderAll();
+		this.fieldError(section, problem, 'apps');
 	}
 
 	private addSkill(skill: RoutineSkill): void {
@@ -540,23 +691,44 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		this.render();
 	}
 
-	private renderSkills(page: HTMLElement, store: DisposableStore): void {
+	private renderSkills(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
 		const draft = this.draft;
-		const section = append(page, $('.ap-rt-section.ap-rt-card'));
+		const section = append(parent, $('.ap-rt-block'));
+		const head = append(section, $('.ap-rt-block-head'));
 
-		append(section, $('.ap-rt-label')).textContent = localize('actionPlatform.routine.skillsLabel', "Skills: combine as many as you want");
+		append(head, $('h2')).textContent = localize('actionPlatform.routine.skillsLabel', "Skills");
+		append(section, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.skillsHint', "Combine skills to give the agent the right capabilities for this routine.");
 
-		if (draft.skills.length) {
-			this.chips(section, store, draft.skills.map(skill => ({
-				label: `${skill.name}${skill.kind === 'inline' ? localize('actionPlatform.routine.ownSkill', " (own)") : ''}  \u00d7`,
-				selected: true,
-				run: () => {
-					draft.skills = draft.skills.filter(existing => existing.name !== skill.name);
-					this.render();
-				}
-			})));
+		const row = append(section, $('.ap-rt-skill-chips'));
+		const add = button(row, '.ap-rt-btn.small', localize('actionPlatform.routine.addSkillButton', "+ Add skill"), store, () => {
+			this.skillsOpen = !this.skillsOpen;
+			this.render();
+		});
+
+		add.setAttribute('aria-expanded', String(this.skillsOpen));
+
+		for (const skill of draft.skills) {
+			const chip = append(row, $('.ap-rt-skill-chip'));
+
+			append(chip, $('span')).textContent = skill.name;
+			append(chip, $('span.ap-rt-chip-kind')).textContent = skill.kind === 'inline' ? localize('actionPlatform.routine.ownSkill', "own") : '';
+
+			const remove = button(chip, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.close).split(' ').join('.')}`, '', store, () => {
+				draft.skills = draft.skills.filter(existing => existing.name !== skill.name);
+				this.render();
+			});
+
+			remove.title = localize('actionPlatform.routine.removeSkill', "Remove");
+			remove.setAttribute('aria-label', localize('actionPlatform.routine.removeSkillNamed', "Remove {0}", skill.name));
 		}
 
+		this.fieldError(section, problem, 'skill');
+
+		if (!this.skillsOpen) {
+			return;
+		}
+
+		const panel = append(section, $('.ap-rt-skill-panel'));
 		const tabs: readonly (readonly [SkillTab, string])[] = [
 			['library', localize('actionPlatform.routine.tabLibrary', "My Library")],
 			['hub', localize('actionPlatform.routine.tabHub', "Hub")],
@@ -565,9 +737,16 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			['write', localize('actionPlatform.routine.tabWrite', "Write my own")],
 		];
 
-		this.chips(section, store, tabs.map(([id, label]) => ({ label, selected: this.skillTab === id, run: () => { this.skillTab = id; this.render(); } })));
+		store.add(addDisposableListener(panel, EventType.KEY_DOWN, e => {
+			if (e.key === 'Escape') {
+				e.stopPropagation();
+				this.skillsOpen = false;
+				this.render();
+			}
+		}));
+		this.chips(panel, store, tabs.map(([id, label]) => ({ label, selected: this.skillTab === id, run: () => { this.skillTab = id; this.render(); } })));
 
-		const body = append(section, $('.ap-rt-skill-body'));
+		const body = append(panel, $('.ap-rt-skill-body'));
 
 		switch (this.skillTab) {
 			case 'library': return this.renderLibrary(body, store);
@@ -576,6 +755,220 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			case 'name': return this.renderByName(body, store);
 			default: return this.renderWrite(body, store);
 		}
+	}
+
+	private renderSchedule(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
+		const draft = this.draft;
+		const section = append(parent, $('.ap-rt-panel'));
+
+		this.sectionTitle(section, Codicon.calendar, localize('actionPlatform.routine.schedule', "Schedule"));
+
+		const base = specFromCron(draft.cron);
+		const spec = (): IScheduleSpec => ({ ...base, frequency: this.freqOverride ?? base.frequency, cron: draft.cron });
+		const apply = (change: Partial<IScheduleSpec>) => {
+			const next = { ...spec(), ...change };
+
+			this.freqOverride = next.frequency;
+			draft.cron = cronFromSpec(next);
+			this.render();
+		};
+		const current = spec();
+		const row = append(section, $('.ap-rt-schedule-row'));
+		const frequency = append(row, $('select')) as HTMLSelectElement;
+		const names: Record<ScheduleFrequency, string> = {
+			hourly: localize('actionPlatform.routine.freqHourly', "Every hour"),
+			daily: localize('actionPlatform.routine.freqDaily', "Daily"),
+			weekdays: localize('actionPlatform.routine.freqWeekdays', "Weekdays"),
+			weekly: localize('actionPlatform.routine.freqWeekly', "Weekly"),
+			custom: localize('actionPlatform.routine.freqCustom', "Custom cron"),
+		};
+
+		frequency.setAttribute('aria-label', localize('actionPlatform.routine.frequency', "Frequency"));
+
+		for (const id of SCHEDULE_FREQUENCIES) {
+			frequency.add(new Option(names[id], id));
+		}
+
+		frequency.value = current.frequency;
+		store.add(addDisposableListener(frequency, EventType.CHANGE, () => apply({ frequency: frequency.value as ScheduleFrequency })));
+
+		const pad = (value: number) => String(value).padStart(2, '0');
+
+		if (current.frequency === 'hourly') {
+			const minute = append(row, $('input')) as HTMLInputElement;
+
+			minute.type = 'number';
+			minute.min = '0';
+			minute.max = '59';
+			minute.value = String(current.minute);
+			minute.title = localize('actionPlatform.routine.atMinute', "Minute of the hour");
+			minute.setAttribute('aria-label', minute.title);
+			store.add(addDisposableListener(minute, EventType.CHANGE, () => apply({ minute: Math.min(59, Math.max(0, Math.floor(Number(minute.value)) || 0)) })));
+		} else if (current.frequency !== 'custom') {
+			const time = append(row, $('input')) as HTMLInputElement;
+
+			time.type = 'time';
+			time.value = `${pad(current.hour)}:${pad(current.minute)}`;
+			time.setAttribute('aria-label', localize('actionPlatform.routine.time', "Time"));
+			store.add(addDisposableListener(time, EventType.CHANGE, () => {
+				const [hour, minute] = time.value.split(':').map(Number);
+
+				if (Number.isFinite(hour) && Number.isFinite(minute)) {
+					apply({ hour, minute });
+				}
+			}));
+		}
+
+		if (current.frequency === 'weekly') {
+			const day = append(section, $('select')) as HTMLSelectElement;
+			const days = [localize('actionPlatform.routine.sunday', "Sunday"), localize('actionPlatform.routine.monday', "Monday"), localize('actionPlatform.routine.tuesday', "Tuesday"), localize('actionPlatform.routine.wednesday', "Wednesday"), localize('actionPlatform.routine.thursday', "Thursday"), localize('actionPlatform.routine.friday', "Friday"), localize('actionPlatform.routine.saturday', "Saturday")];
+
+			day.setAttribute('aria-label', localize('actionPlatform.routine.weekday', "Day of the week"));
+			days.forEach((label, index) => day.add(new Option(label, String(index))));
+			day.value = String(current.weekday);
+			store.add(addDisposableListener(day, EventType.CHANGE, () => apply({ weekday: Number(day.value) })));
+		}
+
+		const zone = append(section, $('.ap-rt-line'));
+
+		append(zone, $(`span${ThemeIcon.asCSSSelector(Codicon.globe)}`)).setAttribute('aria-hidden', 'true');
+		append(zone, $('span')).textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+		const toggle = button(section, '.ap-rt-disclosure', localize('actionPlatform.routine.cronExpression', "Cron expression"), store, () => {
+			this.cronOpen = !this.cronOpen;
+			this.render();
+		});
+
+		toggle.classList.add(...ThemeIcon.asClassName(this.cronOpen ? Codicon.chevronDown : Codicon.chevronRight).split(' '));
+		toggle.setAttribute('aria-expanded', String(this.cronOpen));
+
+		const next = append(section, $('.ap-rt-line'));
+		const update = () => {
+			const at = parseCron(draft.cron) ? nextCronRun(draft.cron, Date.now()) : undefined;
+
+			next.textContent = at === undefined ? localize('actionPlatform.routine.cronInvalid', "Not a valid cron expression: minute hour day month weekday.") : localize('actionPlatform.routine.nextRunAt', "Next run: {0}", new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+			next.classList.toggle('invalid', at === undefined);
+		};
+
+		if (this.cronOpen) {
+			const cron = append(section, $('input.ap-rt-mono')) as HTMLInputElement;
+
+			cron.value = draft.cron;
+			cron.readOnly = current.frequency !== 'custom';
+			cron.setAttribute('aria-label', localize('actionPlatform.routine.cronLabel', "Cron expression"));
+			store.add(addDisposableListener(cron, EventType.INPUT, () => {
+				draft.cron = cron.value;
+				update();
+			}));
+			section.insertBefore(cron, next);
+		}
+
+		append(next, $('span'));
+		update();
+		this.fieldError(section, problem, 'cron');
+
+		const notice = append(section, $('.ap-rt-line.muted'));
+
+		append(notice, $(`span${ThemeIcon.asCSSSelector(Codicon.info)}`)).setAttribute('aria-hidden', 'true');
+		append(notice, $('span')).textContent = localize('actionPlatform.routine.localOnly', "Runs only while Action Studio is open.");
+		next.parentElement!.insertBefore(next, notice);
+	}
+
+	private renderAutonomy(parent: HTMLElement, store: DisposableStore): void {
+		const draft = this.draft;
+		const section = append(parent, $('.ap-rt-panel'));
+
+		this.sectionTitle(section, Codicon.shield, localize('actionPlatform.routine.autonomyLabel', "Autonomy"));
+
+		const group = append(section, $('.ap-rt-segmented'));
+
+		group.setAttribute('role', 'radiogroup');
+		group.setAttribute('aria-label', localize('actionPlatform.routine.autonomyLabel', "Autonomy"));
+
+		for (const level of AUTONOMY_LEVELS) {
+			const option = button(group, `.ap-rt-segment${draft.autonomy === level ? '.selected' : ''}`, autonomyLabel(level), store, () => {
+				draft.autonomy = level;
+				draft.powers = effectivePowers(draft.powers, level);
+				this.render();
+			});
+
+			option.setAttribute('role', 'radio');
+			option.setAttribute('aria-checked', String(draft.autonomy === level));
+		}
+
+		append(section, $('.ap-rt-hint')).textContent = autonomyHint(draft.autonomy);
+
+		if (draft.autonomy === 'full') {
+			const warning = append(section, $('.ap-rt-line.warn'));
+
+			append(warning, $(`span${ThemeIcon.asCSSSelector(Codicon.warning)}`)).setAttribute('aria-hidden', 'true');
+			append(warning, $('span')).textContent = localize('actionPlatform.routine.fullWarning', "Full autonomy merges and releases to production without asking. Use it on trusted apps only.");
+		}
+	}
+
+	private renderPermissions(parent: HTMLElement, store: DisposableStore): void {
+		const draft = this.draft;
+		const section = append(parent, $('.ap-rt-panel.plain'));
+
+		append(section, $('.ap-rt-label')).textContent = localize('actionPlatform.routine.mayLabel', "The agent may");
+
+		const powers: readonly (readonly [keyof IRoutinePowers, string])[] = [
+			['issues', localize('actionPlatform.routine.mayIssues', "Create issues")],
+			['fix', localize('actionPlatform.routine.mayFix', "Implement fixes in a worktree")],
+			['pullRequest', localize('actionPlatform.routine.mayPr', "Open pull requests")],
+			['ship', localize('actionPlatform.routine.mayShip', "Merge and release")],
+		];
+
+		for (const [key, label] of powers) {
+			const locked = key === 'ship' && draft.autonomy !== 'full';
+			const row = append(section, $(`label.ap-rt-check${locked ? '.disabled' : ''}`));
+			const box = append(row, $('input')) as HTMLInputElement;
+
+			box.type = 'checkbox';
+			box.checked = locked ? false : draft.powers[key];
+			box.disabled = locked;
+			store.add(addDisposableListener(box, EventType.CHANGE, () => draft.powers = { ...draft.powers, [key]: box.checked }));
+			append(row, $('span')).textContent = label;
+
+			if (locked) {
+				row.title = localize('actionPlatform.routine.requiresFull', "Requires Full autonomy.");
+			}
+		}
+	}
+
+	private renderLimits(parent: HTMLElement, store: DisposableStore): void {
+		const draft = this.draft;
+		const section = append(parent, $('.ap-rt-panel.plain'));
+		const field = this.field(section, localize('actionPlatform.routine.maxTasks', "Max tasks per run"));
+		const stepper = append(field, $('.ap-rt-stepper'));
+		const max = append(stepper, $('input')) as HTMLInputElement;
+		const set = (value: number) => {
+			draft.maxTasks = Math.min(50, Math.max(1, Math.floor(value) || 1));
+			max.value = String(draft.maxTasks);
+		};
+
+		max.type = 'number';
+		max.min = '1';
+		max.max = '50';
+		max.value = String(draft.maxTasks);
+		store.add(addDisposableListener(max, EventType.CHANGE, () => set(Number(max.value))));
+
+		const minus = button(stepper, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.remove).split(' ').join('.')}`, '', store, () => set(draft.maxTasks - 1));
+		const plus = button(stepper, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.add).split(' ').join('.')}`, '', store, () => set(draft.maxTasks + 1));
+
+		minus.title = localize('actionPlatform.routine.decrease', "Decrease");
+		minus.setAttribute('aria-label', minus.title);
+		plus.title = localize('actionPlatform.routine.increase', "Increase");
+		plus.setAttribute('aria-label', plus.title);
+
+		const skip = append(section, $('label.ap-rt-check'));
+		const box = append(skip, $('input')) as HTMLInputElement;
+
+		box.type = 'checkbox';
+		box.checked = draft.skipIfActive;
+		skip.title = localize('actionPlatform.routine.skipTooltip', "Skip this execution if the previous run is still active.");
+		store.add(addDisposableListener(box, EventType.CHANGE, () => draft.skipIfActive = box.checked));
+		append(skip, $('span')).textContent = localize('actionPlatform.routine.skipOverlapping', "Skip overlapping runs");
 	}
 
 	private skillRow(parent: HTMLElement, name: string, description: string, store: DisposableStore, actions: readonly (readonly [string, () => unknown])[]): void {
@@ -799,9 +1192,9 @@ registerAction2(class extends Action2 {
 		super({ id: ACTION_PLATFORM_OPEN_ROUTINE_COMMAND, title: localize2('actionPlatform.openRoutine', "Open Routine"), category: localize2('actionPlatform.category', "Action Platform"), f1: false });
 	}
 
-	async run(accessor: ServicesAccessor, id: string): Promise<void> {
+	async run(accessor: ServicesAccessor, id: string, edit?: boolean): Promise<void> {
 		const routine = accessor.get(IActionPlatformRoutines).get(id);
 
-		await accessor.get(IEditorService).openEditor(new ActionPlatformRoutineInput(id === 'new' ? 'new' : routine?.id ?? id, routine?.name), { pinned: true });
+		await accessor.get(IEditorService).openEditor(new ActionPlatformRoutineInput(id === 'new' ? 'new' : routine?.id ?? id, routine?.name, edit === true), { pinned: true });
 	}
 });

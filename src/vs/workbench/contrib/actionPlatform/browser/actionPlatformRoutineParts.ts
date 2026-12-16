@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { Codicon } from '../../../../base/common/codicons.js';
+import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { cronPresetId, IRoutine, RoutineFilter, RoutineStatus } from '../common/actionPlatformRoutines.js';
 
@@ -41,4 +43,13 @@ export function nextRunLabel(routine: IRoutine, status: RoutineStatus): string {
 	}
 
 	return minutes < 2880 ? localize('actionPlatform.routines.inHours', "in {0} h", Math.round(minutes / 60)) : localize('actionPlatform.routines.inDays', "in {0} days", Math.round(minutes / 1440));
+}
+
+export function statusIcon(status: RoutineStatus): ThemeIcon {
+	switch (status) {
+		case 'running': return Codicon.play;
+		case 'needs': return Codicon.warning;
+		case 'paused': return Codicon.debugPause;
+		default: return Codicon.clock;
+	}
 }

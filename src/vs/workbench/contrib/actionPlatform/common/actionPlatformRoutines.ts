@@ -369,3 +369,107 @@ export function routineMatchesFilter(status: RoutineStatus, filter: RoutineFilte
 export function cronPresetId(cron: string): string | undefined {
 	return SCHEDULE_PRESETS.find(preset => preset.cron === cron.trim())?.id;
 }
+
+export type ScheduleFrequency = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'custom';
+
+export const SCHEDULE_FREQUENCIES: readonly ScheduleFrequency[] = ['hourly', 'daily', 'weekdays', 'weekly', 'custom'];
+
+export interface IScheduleSpec {
+	readonly frequency: ScheduleFrequency;
+	readonly hour: number;
+	readonly minute: number;
+	readonly weekday: number;
+	readonly cron: string;
+}
+
+const SIMPLE_NUMBER = /^\d+$/;
+
+/**
+ * The visual schedule a cron expression stands for: hourly, daily, weekdays or weekly at a time, otherwise custom.
+ */
+export function specFromCron(cron: string): IScheduleSpec {
+	const expression = cron.trim();
+	const fields = expression.split(/\s+/);
+	const fallback: IScheduleSpec = { frequency: 'custom', hour: 2, minute: 0, weekday: 1, cron: expression };
+
+	if (fields.length !== 5 || !parseCron(expression) || !SIMPLE_NUMBER.test(fields[0]) || fields[2] !== '*' || fields[3] !== '*') {
+		return fallback;
+	}
+
+	const minute = Number(fields[0]);
+
+	if (fields[1] === '*' && fields[4] === '*') {
+		return { ...fallback, frequency: 'hourly', minute };
+	}
+
+	if (!SIMPLE_NUMBER.test(fields[1])) {
+		return fallback;
+	}
+
+	const hour = Number(fields[1]);
+
+	if (fields[4] === '*') {
+		return { ...fallback, frequency: 'daily', hour, minute };
+	}
+
+	if (fields[4] === '1-5') {
+		return { ...fallback, frequency: 'weekdays', hour, minute };
+	}
+
+	return SIMPLE_NUMBER.test(fields[4]) ? { ...fallback, frequency: 'weekly', hour, minute, weekday: Number(fields[4]) % 7 } : fallback;
+}
+
+/**
+ * The cron expression of a visual schedule; a custom schedule keeps its own expression.
+ */
+export function cronFromSpec(spec: IScheduleSpec): string {
+	switch (spec.frequency) {
+		case 'hourly': return `${spec.minute} * * * *`;
+		case 'daily': return `${spec.minute} ${spec.hour} * * *`;
+		case 'weekdays': return `${spec.minute} ${spec.hour} * * 1-5`;
+		case 'weekly': return `${spec.minute} ${spec.hour} * * ${spec.weekday}`;
+		default: return spec.cron.trim();
+	}
+}
+
+/**
+ * Merging the two permissions that depend on the autonomy level: shipping needs Full.
+ */
+export function effectivePowers(powers: IRoutinePowers, autonomy: AutonomyLevel): IRoutinePowers {
+	return { ...powers, ship: powers.ship && autonomy === 'full' };
+}
+
+export function routineSearchMatches(routine: Pick<IRoutine, 'name'>, query: string): boolean {
+	const wanted = query.trim().toLowerCase();
+
+	return !wanted || routine.name.toLowerCase().includes(wanted);
+}
+
+export interface IAppChoice {
+	readonly key: string;
+	readonly project: string;
+	readonly app: string;
+}
+
+/**
+ * Apps matching a search on the app or project name, grouped by project, projects and apps in alphabetical order.
+ */
+export function groupAppChoices(choices: readonly IAppChoice[], query: string, limit = 200): { readonly project: string; readonly apps: readonly IAppChoice[] }[] {
+	const wanted = query.trim().toLowerCase();
+	const groups = new Map<string, IAppChoice[]>();
+	let count = 0;
+
+	for (const choice of [...choices].sort((a, b) => a.project.localeCompare(b.project) || a.app.localeCompare(b.app))) {
+		if (wanted && !`${choice.project} ${choice.app}`.toLowerCase().includes(wanted)) {
+			continue;
+		}
+
+		if (count++ >= limit) {
+			break;
+		}
+
+		groups.set(choice.project, [...groups.get(choice.project) ?? [], choice]);
+	}
+
+	return [...groups].map(([project, apps]) => ({ project, apps }));
+}
