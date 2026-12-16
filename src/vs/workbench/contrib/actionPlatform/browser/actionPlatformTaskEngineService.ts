@@ -43,6 +43,7 @@ import {
 	TaskEngine,
 	translationPrompt,
 } from '../common/actionPlatformTaskEngine.js';
+import { parsePlan, planPrompt } from '../common/actionPlatformPlanner.js';
 import { ITask, LaneStage, lanesReadyToStart } from '../common/actionPlatformTasks.js';
 import { allowOncePattern, IActionPlatformAgentRuntime } from './actionPlatformAgentRuntime.js';
 import { IActionPlatformAgentDetection } from './actionPlatformQuickSetup.js';
@@ -303,6 +304,11 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				const result = await this.platform.runCommand({ cwd, argv: ['claude', '-p', translationPrompt(title, description), '--output-format', 'text', '--allowedTools', ''], timeoutMs: 90_000 });
 
 				return result.code === 0 ? parseTranslation(result.output) : undefined;
+			},
+			plan: async (cwd, title, description) => {
+				const result = await this.platform.runCommand({ cwd, argv: ['claude', '-p', planPrompt(title, description), '--output-format', 'text', '--allowedTools', ''], timeoutMs: 90_000 });
+
+				return result.code === 0 ? parsePlan(result.output) : undefined;
 			},
 		};
 	}

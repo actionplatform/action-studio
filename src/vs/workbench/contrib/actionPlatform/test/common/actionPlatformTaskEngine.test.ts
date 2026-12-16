@@ -8,6 +8,7 @@ import { CancellationToken, CancellationTokenSource } from '../../../../../base/
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { buildTaskGitCommand } from '../../../../../platform/actionPlatformRequest/common/actionPlatformGit.js';
 import { resolveDefaults, RECOMMENDED_SETTINGS, ActionPlatformTaskSettings, routeCandidates } from '../../common/actionPlatformDefaults.js';
+import { ITaskPlan } from '../../common/actionPlatformPlanner.js';
 import { IActionPlatformPipelineRun } from '../../common/actionPlatformPipelines.js';
 import { ICheckpoint, ICheckpointPort } from '../../common/contextEngine/checkpoints.js';
 import { guardEvent, IGuardStep } from '../../common/contextEngine/executionGuard.js';
@@ -33,6 +34,7 @@ interface IScenario {
 	readonly testOutput?: string;
 	readonly tokenBudget?: number;
 	readonly minuteBudget?: number;
+	readonly plan?: ITaskPlan;
 	readonly autonomy?: string;
 	readonly guardStopped?: string;
 	readonly agentFailure?: Partial<IEngineAgentRun>;
@@ -200,6 +202,7 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 		app: (_task, lane) => ({ repo: `/root/o/p/${lane.appName}`, defaultBranch: 'develop' }),
 		defaults: () => resolveDefaults(key => key === ActionPlatformTaskSettings.AutoRoute ? scenario.autoRoute === true : key === ActionPlatformTaskSettings.AutoReview ? scenario.autoReview === true : key === ActionPlatformTaskSettings.AutoDeploy ? !!scenario.deploy : key === ActionPlatformTaskSettings.DeployScope ? scenario.deploy?.scope : key === ActionPlatformTaskSettings.TokenBudget ? scenario.tokenBudget ?? 0 : key === ActionPlatformTaskSettings.MinuteBudget && scenario.minuteBudget !== undefined ? scenario.minuteBudget : key === ActionPlatformTaskSettings.Autonomy && scenario.autonomy ? scenario.autonomy : key === ActionPlatformTaskSettings.MaxRetries && scenario.maxRetries !== undefined ? scenario.maxRetries : RECOMMENDED_SETTINGS[key as ActionPlatformTaskSettings], [{ id: 'claude', installed: true }]),
 		sleep: async () => undefined,
+		plan: async () => scenario.plan,
 		initiative: scenario.initiative,
 		warn: (_taskId, _appId, message) => { warnings.push(message); },
 	};
@@ -670,6 +673,33 @@ suite('ActionPlatform task engine', () => {
 			[LaneStage.Merge, 'waiting'],
 			[LaneStage.Review, 'done'],
 		]);
+	});
+
+	test('an audit skips tests and delivery, opens one issue per finding and closes the issue with the report', async () => {
+		const findings = '[{"title":"Token in log","severity":"high","body":"Logged in plain text."},{"title":"Weak hash","severity":"bogus","body":"md5 is used."},{"body":"no title"}]';
+		const audit = harness({ ...makeTask(), pipeline: { preset: 'audit' } }, { commits: [], agentText: `Scope: the api.\nAUDIT_FINDINGS: ${findings}\nNO_CHANGES_NEEDED: audit complete` });
+
+		await audit.engine.runLane('T-1', 'api', CancellationToken.None);
+		audit.engine.dispose();
+
+		assert.deepStrictEqual({
+			lane: [laneSummary(audit.task)[0].stage, laneSummary(audit.task)[0].status],
+			issues: audit.calls.filter(call => call === 'createIssue').length,
+			closed: audit.calls.filter(call => call === 'cli issue').length,
+			delivery: audit.calls.filter(call => /^(tests|quality|push|cli (releases|deployments|merge))/.test(call)),
+		}, { lane: [LaneStage.Merged, 'done'], issues: 3, closed: 1, delivery: [] });
+	});
+
+	test('the agent plan chooses the pipeline of an auto task and fills in the default when it fails', async () => {
+		const planned = harness({ ...makeTask(), pipeline: { preset: 'auto', ask: [LaneStage.Merge] } }, { plan: { preset: 'audit', reason: 'It is a review.' }, commits: [], agentText: 'AUDIT_FINDINGS: []\nNO_CHANGES_NEEDED: audit complete' });
+		const fixed = harness({ ...makeTask(), pipeline: { preset: 'agentOnly' } }, { plan: { preset: 'audit', reason: 'ignored' } });
+
+		for (const h of [planned, fixed]) {
+			await h.engine.runLane('T-1', 'api', CancellationToken.None);
+			h.engine.dispose();
+		}
+
+		assert.deepStrictEqual([planned, fixed].map(h => [h.task.pipeline?.preset, h.task.pipeline?.ask]), [['audit', []], ['agentOnly', undefined]]);
 	});
 
 	test('the time budget blocks a lane that has run for too long', async () => {

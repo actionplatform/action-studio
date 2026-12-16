@@ -77,7 +77,7 @@ export interface IPendingPermission {
 	readonly reason: string;
 }
 
-export type PipelinePreset = 'full' | 'testRelease' | 'pullRequest' | 'agentOnly';
+export type PipelinePreset = 'full' | 'testRelease' | 'pullRequest' | 'agentOnly' | 'audit' | 'auto';
 
 export interface ITaskPipeline {
 	readonly preset: PipelinePreset;

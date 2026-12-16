@@ -20,6 +20,8 @@ function presetTitle(preset: PipelinePreset): string {
 		case 'testRelease': return localize('actionPlatform.newTask.pipeline.testRelease', "Test release on dev");
 		case 'pullRequest': return localize('actionPlatform.newTask.pipeline.pullRequest', "Pull request only");
 		case 'agentOnly': return localize('actionPlatform.newTask.pipeline.agentOnly', "Agent only");
+		case 'audit': return localize('actionPlatform.newTask.pipeline.audit', "Audit");
+		case 'auto': return localize('actionPlatform.newTask.pipeline.auto', "Let the agent choose");
 	}
 }
 
@@ -29,6 +31,8 @@ function presetDescription(preset: PipelinePreset): string {
 		case 'testRelease': return localize('actionPlatform.newTask.pipeline.testReleaseDescription', "Ships a release to dev and stops before the merge.");
 		case 'pullRequest': return localize('actionPlatform.newTask.pipeline.pullRequestDescription', "Opens the pull request and stops before the review.");
 		case 'agentOnly': return localize('actionPlatform.newTask.pipeline.agentOnlyDescription', "Runs the agent and its checks, nothing is committed.");
+		case 'audit': return localize('actionPlatform.newTask.pipeline.auditDescription', "Analysis only: posts the report on the issue and opens one issue per finding. No tests, pull request, release or deploy.");
+		case 'auto': return localize('actionPlatform.newTask.pipeline.autoDescription', "The agent picks the pipeline for the task before it starts. Approval gates still apply.");
 	}
 }
 
@@ -38,6 +42,8 @@ function presetChain(preset: PipelinePreset): string {
 		case 'testRelease': return localize('actionPlatform.newTask.pipeline.testReleaseChain', "Agent, Commit, Pull Request, Release Dev, Deploy Dev");
 		case 'pullRequest': return localize('actionPlatform.newTask.pipeline.pullRequestChain', "Agent, Commit, Pull Request, CI");
 		case 'agentOnly': return localize('actionPlatform.newTask.pipeline.agentOnlyChain', "Agent, Tests, Quality");
+		case 'audit': return localize('actionPlatform.newTask.pipeline.auditChain', "Agent, Report, Findings");
+		case 'auto': return localize('actionPlatform.newTask.pipeline.autoChain', "Chosen by the agent");
 	}
 }
 
