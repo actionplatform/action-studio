@@ -51,6 +51,7 @@ import './actionPlatformTasksView.js';
 import './actionPlatformAgentRuntime.js';
 import './actionPlatformContextUpdates.js';
 import './actionPlatformTaskEngineService.js';
+import './actionPlatformTriggers.js';
 import './actionPlatformMissionControlEditor.js';
 import './actionPlatformEventBus.js';
 import './actionPlatformAgentsEditor.js';

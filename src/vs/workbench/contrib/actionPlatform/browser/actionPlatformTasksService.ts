@@ -15,6 +15,7 @@ import { IFileService } from '../../../../platform/files/common/files.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
+import { AutonomyLevel } from '../common/actionPlatformAutonomy.js';
 import { ITaskDefaults } from '../common/actionPlatformDefaults.js';
 import { readJsonWithBackup, writeJsonSafely } from '../common/actionPlatformSafeJson.js';
 import { ICheckpoint } from '../common/contextEngine/checkpoints.js';
@@ -47,6 +48,7 @@ export interface INewTask {
 	readonly createIssue?: boolean;
 	readonly issue?: { readonly number: number; readonly url: string };
 	readonly pipeline?: ITaskPipeline;
+	readonly autonomy?: AutonomyLevel;
 	readonly initiativeId?: string;
 }
 
@@ -209,6 +211,7 @@ export class ActionPlatformTasksService extends Disposable implements IActionPla
 			createIssue: input.createIssue,
 			issue: input.issue,
 			pipeline: input.pipeline,
+			autonomy: input.autonomy,
 			archived: false,
 		};
 
