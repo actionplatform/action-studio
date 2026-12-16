@@ -6,8 +6,16 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [1.150.0-action.10]
 
+### Added
+- Autonomy levels (`actionPlatform.tasks.autonomy`: ask, safe, full) that decide which stages wait for approval, a task time budget, stuck detection that blocks a lane after the same failure three times, and a Stop All Running Tasks command.
+- Audit pipeline: the agent reads without changing files, the report is posted on the issue, one issue is opened per finding in the affected repository and the audit issue is closed. The pipeline cards gain Audit and Let the agent choose, where the agent plans the pipeline from a closed catalog.
+- Triggers: open issues with a configured label and scheduled audits create tasks without a click (`actionPlatform.triggers.*`, off by default, never fully autonomous).
+- An audit is done only with a report and a valid findings line; optional auto-save of the context notes an agent proposes (`actionPlatform.tasks.autoSaveContext`).
+- Notifications when a lane waits for approval, is blocked or failed, or finishes, with Approve and Retry actions, and a Show Task Digest command.
+
 ### Fixed
-- A task that ends without code changes (an audit, or an issue already fixed) posts the agent's report on the issue and closes it, instead of leaving it open without a result.
+- A task that ends without code changes posts the agent's report on the issue and closes it, instead of leaving it open without a result.
+- The branch is rebased onto the base before the first push; conflicts go to the agent, which resolves the markers while the engine continues the rebase.
 - Agent runs can run `pytest`, `python -m pytest` and `poetry run pytest` without a permission prompt.
 
 ## [1.150.0-action.9]
