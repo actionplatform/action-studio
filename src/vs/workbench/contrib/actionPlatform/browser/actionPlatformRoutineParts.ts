@@ -18,17 +18,31 @@ export function scheduleLabel(cron: string): string {
 	}
 }
 
-export function statusLabel(status: RoutineStatus): string {
+export type RoutineDisplayState = RoutineStatus | 'failed';
+
+/**
+ * The state shown to the user: an active routine whose latest run failed reads as Failed.
+ */
+export function displayState(routine: Pick<IRoutine, 'runs'>, status: RoutineStatus): RoutineDisplayState {
+	return status === 'active' && routine.runs[routine.runs.length - 1]?.outcome === 'failed' ? 'failed' : status;
+}
+
+export function statusLabel(status: RoutineDisplayState): string {
 	switch (status) {
 		case 'running': return localize('actionPlatform.routines.statusRunning', "Running");
-		case 'needs': return localize('actionPlatform.routines.statusNeeds', "Needs You");
+		case 'needs': return localize('actionPlatform.routines.statusNeeds', "Needs approval");
+		case 'failed': return localize('actionPlatform.routines.statusFailed', "Failed");
 		case 'paused': return localize('actionPlatform.routines.statusPaused', "Paused");
 		default: return localize('actionPlatform.routines.statusActive', "Active");
 	}
 }
 
 export function filterLabel(filter: RoutineFilter): string {
-	return filter === 'all' ? localize('actionPlatform.routines.filterAll', "All") : statusLabel(filter === 'needs' ? 'needs' : filter);
+	switch (filter) {
+		case 'all': return localize('actionPlatform.routines.filterAll', "All");
+		case 'needs': return localize('actionPlatform.routines.filterNeeds', "Needs you");
+		default: return statusLabel(filter);
+	}
 }
 
 export function nextRunLabel(routine: IRoutine, status: RoutineStatus): string {
@@ -45,8 +59,20 @@ export function nextRunLabel(routine: IRoutine, status: RoutineStatus): string {
 	return minutes < 2880 ? localize('actionPlatform.routines.inHours', "in {0} h", Math.round(minutes / 60)) : localize('actionPlatform.routines.inDays', "in {0} days", Math.round(minutes / 1440));
 }
 
-export function statusIcon(status: RoutineStatus): ThemeIcon {
+/**
+ * "Next run in 27 min", or undefined when the routine is paused.
+ */
+export function nextRunSentence(routine: IRoutine, status: RoutineStatus): string | undefined {
+	return status === 'paused' || routine.nextRunAt === undefined ? undefined : localize('actionPlatform.routines.nextRunSentence', "Next run {0}", nextRunLabel(routine, status));
+}
+
+export function summaryLine(...parts: readonly (string | undefined)[]): string {
+	return parts.filter(Boolean).join(' \u00b7 ');
+}
+
+export function statusIcon(status: RoutineDisplayState): ThemeIcon {
 	switch (status) {
+		case 'failed': return Codicon.error;
 		case 'running': return Codicon.play;
 		case 'needs': return Codicon.warning;
 		case 'paused': return Codicon.debugPause;

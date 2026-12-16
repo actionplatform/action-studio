@@ -5,14 +5,17 @@
 
 import './media/actionPlatformRoutines.css';
 import { $, addDisposableListener, append, clearNode, Dimension, EventType, getActiveElement, isHTMLElement } from '../../../../base/browser/dom.js';
-import { RunOnceScheduler } from '../../../../base/common/async.js';
+import { disposableTimeout, RunOnceScheduler } from '../../../../base/common/async.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { toAction } from '../../../../base/common/actions.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { toErrorMessage } from '../../../../base/common/errorMessage.js';
 import { DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize, localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
+import { IContextMenuService } from '../../../../platform/contextview/browser/contextView.js';
 import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IEditorOptions } from '../../../../platform/editor/common/editor.js';
 import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
@@ -30,22 +33,23 @@ import { EditorInput } from '../../../common/editor/editorInput.js';
 import { IEditorGroup } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { AUTONOMY_LEVELS, AutonomyLevel } from '../common/actionPlatformAutonomy.js';
-import { cronFromSpec, DEFAULT_MAX_TASKS, DEFAULT_POWERS, effectivePowers, groupAppChoices, IAppChoice, IHubItem, IRoutine, IRoutinePowers, IScheduleSpec, nextCronRun, parseCron, routineStatus, RoutineSkill, routineTasks, SCHEDULE_FREQUENCIES, ScheduleFrequency, specFromCron, validateRoutine } from '../common/actionPlatformRoutines.js';
+import { cronFromSpec, DEFAULT_MAX_TASKS, DEFAULT_POWERS, effectivePowers, IAppChoice, IRoutine, IRoutinePowers, IRoutineRun, IScheduleSpec, nextCronRun, parseCron, routineProblems, RoutineProblem, routineStatus, RoutineSkill, routineTasks, SCHEDULE_FREQUENCIES, ScheduleFrequency, specFromCron } from '../common/actionPlatformRoutines.js';
 import { ActionPlatformTaskInput } from './actionPlatformMissionControlEditor.js';
 import { button } from './actionPlatformMissionControlParts.js';
-import { nextRunLabel, scheduleLabel, statusLabel } from './actionPlatformRoutineParts.js';
+import { missingAppId, renderAppsPicker } from './actionPlatformRoutineApps.js';
+import { displayState, nextRunSentence, scheduleLabel, statusLabel, summaryLine } from './actionPlatformRoutineParts.js';
 import { IActionPlatformRoutineRunner } from './actionPlatformRoutineRunner.js';
-import { IActionPlatformRoutines, IInstalledSkill, ISavedSkill } from './actionPlatformRoutinesService.js';
+import { renderSkillsSection, SkillsUiState } from './actionPlatformRoutineSkills.js';
+import { IActionPlatformRoutines } from './actionPlatformRoutinesService.js';
 import { IActionPlatformTasksService } from './actionPlatformTasksService.js';
 import { IActionPlatformWorkspaces } from './actionPlatformWorkspaces.js';
 
 const RUNS_PER_PAGE = 5;
+const FORM_ORDER: readonly RoutineProblem[] = ['name', 'prompt', 'apps', 'skill', 'cron'];
 
 export const ACTION_PLATFORM_OPEN_ROUTINE_COMMAND = 'actionPlatform.routines.open';
 
 const routineIcon = registerIcon('action-platform-routine-icon', Codicon.history, localize('actionPlatform.routineIcon', "Icon of the Action Platform Routine page."));
-
-type SkillTab = 'library' | 'hub' | 'installed' | 'name' | 'write';
 
 interface IDraft {
 	id: string | undefined;
@@ -58,13 +62,6 @@ interface IDraft {
 	powers: IRoutinePowers;
 	maxTasks: number;
 	skipIfActive: boolean;
-}
-
-interface IWriteDraft {
-	name: string;
-	description: string;
-	body: string;
-	save: boolean;
 }
 
 /**
@@ -124,6 +121,39 @@ function autonomyLabel(level: AutonomyLevel): string {
 	return level === 'ask' ? localize('actionPlatform.routine.levelAsk', "Ask") : level === 'safe' ? localize('actionPlatform.routine.levelSafe', "Safe") : localize('actionPlatform.routine.levelFull', "Full");
 }
 
+function codiconClass(icon: ThemeIcon): string {
+	return `.${ThemeIcon.asClassName(icon).split(' ').join('.')}`;
+}
+
+function outcomeLabel(outcome: string): string {
+	switch (outcome) {
+		case 'queued': return localize('actionPlatform.routine.outcomeQueued', "Queued");
+		case 'skipped': return localize('actionPlatform.routine.outcomeSkipped', "Skipped");
+		case 'failed': return localize('actionPlatform.routine.outcomeFailed', "Failed");
+		default: return outcome;
+	}
+}
+
+function findFocusTarget(parent: Element, key: string): HTMLElement | undefined {
+	for (const child of parent.children) {
+		if (isHTMLElement(child) && child.dataset.focus === key) {
+			return child;
+		}
+
+		const nested = findFocusTarget(child, key);
+
+		if (nested) {
+			return nested;
+		}
+	}
+
+	return undefined;
+}
+
+function timeZone(): string {
+	return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 export class ActionPlatformRoutineEditor extends EditorPane {
 
 	static readonly ID = 'workbench.editor.actionPlatformRoutine';
@@ -135,21 +165,16 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 	private snapshot = '';
 	private attempted = false;
 	private freqOverride: ScheduleFrequency | undefined;
-	private skillsOpen = false;
+	private skillsUi = new SkillsUiState();
 	private cronOpen = false;
 	private saving = false;
-	private promptExpanded = false;
 	private scroller: HTMLElement | undefined;
-	private skillTab: SkillTab = 'library';
-	private write: IWriteDraft = { name: '', description: '', body: '', save: true };
-	private hubQuery = '';
-	private hubItems: IHubItem[] | undefined;
-	private hubBusy: string | undefined;
-	private hubError: string | undefined;
-	private installed: IInstalledSkill[] | undefined;
-	private nameInput = '';
 	private notice: string | undefined;
 	private runPage = 0;
+	private pendingFocus: string | undefined;
+	private readonly expandedRuns = new Set<number>();
+	private readonly errorEls = new Map<RoutineProblem, HTMLElement>();
+	private readonly markEls = new Map<RoutineProblem, HTMLElement[]>();
 	private readonly renderStore = this._register(new MutableDisposable<DisposableStore>());
 	private readonly renderScheduler = this._register(new RunOnceScheduler(() => this.render(), 100));
 
@@ -165,14 +190,16 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		@IEditorService private readonly editorService: IEditorService,
 		@IDialogService private readonly dialogService: IDialogService,
 		@INotificationService private readonly notificationService: INotificationService,
+		@IClipboardService private readonly clipboardService: IClipboardService,
+		@IContextMenuService private readonly contextMenuService: IContextMenuService,
 	) {
 		super(ActionPlatformRoutineEditor.ID, group, telemetryService, themeService, storageService);
 	}
 
 	protected override createEditor(parent: HTMLElement): void {
 		this.root = append(parent, $('.ap-rt.ap-rt-page'));
-		this._register(this.routines.onDidChange(() => this.renderScheduler.schedule()));
-		this._register(this.tasks.onDidChangeTasks(() => this.renderScheduler.schedule()));
+		this._register(this.routines.onDidChange(() => this.refreshFromService()));
+		this._register(this.tasks.onDidChangeTasks(() => this.refreshFromService()));
 	}
 
 	override async setInput(input: ActionPlatformRoutineInput, options: IEditorOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
@@ -184,6 +211,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			this.routineId = input.routineId;
 			this.notice = undefined;
 			this.runPage = 0;
+			this.expandedRuns.clear();
 
 			if (input.routineId === 'new') {
 				this.startEditing(emptyDraft());
@@ -213,10 +241,10 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 	}
 
-	private isTyping(): boolean {
-		const active = getActiveElement();
-
-		return !!this.root && isHTMLElement(active) && this.root.contains(active) && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.tagName === 'SELECT');
+	private refreshFromService(): void {
+		if (!this.editing) {
+			this.renderScheduler.schedule();
+		}
 	}
 
 	private async run(action: () => Promise<unknown>): Promise<void> {
@@ -230,12 +258,14 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 	private render(): void {
 		const root = this.root;
 
-		if (!root || (this.editing && this.isTyping())) {
+		if (!root) {
 			return;
 		}
 
 		const store = new DisposableStore();
 		const scroll = this.editing ? this.scroller?.scrollTop ?? 0 : root.scrollTop;
+		const active = getActiveElement();
+		const focusKey = isHTMLElement(active) && root.contains(active) ? active.dataset.focus : undefined;
 
 		this.renderStore.value = store;
 		clearNode(root);
@@ -259,39 +289,61 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		if (this.editing && this.scroller) {
 			this.scroller.scrollTop = scroll;
 		}
+
+		const wanted = this.pendingFocus ?? focusKey;
+
+		this.pendingFocus = undefined;
+
+		if (wanted) {
+			const target = findFocusTarget(root, wanted);
+
+			target?.focus({ preventScroll: true });
+
+			if (target && wanted !== focusKey) {
+				target.scrollIntoView({ block: 'center' });
+			}
+		}
+	}
+
+	private actionButton(parent: HTMLElement, classes: string, icon: ThemeIcon, label: string, store: DisposableStore, run: () => unknown): HTMLButtonElement {
+		const element = button(parent, classes, '', store, run);
+
+		append(element, $(`span${ThemeIcon.asCSSSelector(icon)}`)).setAttribute('aria-hidden', 'true');
+		append(element, $('span.ap-rt-btn-label')).textContent = label;
+
+		return element;
 	}
 
 	private renderDetail(page: HTMLElement, store: DisposableStore, routine: IRoutine): void {
 		const status = routineStatus(routine, this.tasks.tasks);
+		const state = displayState(routine, status);
 		const own = routineTasks(this.tasks.tasks, routine.id);
 		const head = append(page, $('.ap-rt-head'));
 		const title = append(head, $('.ap-rt-title'));
 
-		append(title, $(`span.ap-rt-dot.${status}`));
+		append(title, $(`span.ap-rt-dot.${state}`));
 		append(title, $('h1')).textContent = routine.name;
-		append(head, $('.ap-rt-sub')).textContent = `${statusLabel(status)} · ${scheduleLabel(routine.cron)} · ${localize('actionPlatform.routine.nextRun', "next run {0}", nextRunLabel(routine, status))}`;
+		append(head, $('.ap-rt-sub')).textContent = summaryLine(statusLabel(state), scheduleLabel(routine.cron), nextRunSentence(routine, status));
 
 		const actions = append(head, $('.ap-rt-actions'));
 
-		button(actions, '.ap-rt-btn.primary', localize('actionPlatform.routine.runNow', "Run Now"), store, () => this.run(async () => {
+		this.actionButton(actions, '.ap-rt-btn.primary', Codicon.play, localize('actionPlatform.routine.runNow', "Run Now"), store, () => this.run(async () => {
 			const result = await this.runner.run(routine.id, true);
 
 			this.notice = result.detail;
 			this.render();
 		}));
-		button(actions, '.ap-rt-btn', routine.active ? localize('actionPlatform.routine.pause', "Pause") : localize('actionPlatform.routine.resume', "Resume"), store, () => this.run(() => this.routines.update(routine.id, current => ({ ...current, active: !current.active }))));
-		button(actions, '.ap-rt-btn', localize('actionPlatform.routine.edit', "Edit"), store, () => {
+		this.actionButton(actions, '.ap-rt-btn', routine.active ? Codicon.debugPause : Codicon.play, routine.active ? localize('actionPlatform.routine.pause', "Pause") : localize('actionPlatform.routine.resume', "Resume"), store, () => this.run(() => this.routines.update(routine.id, current => ({ ...current, active: !current.active }))));
+		this.actionButton(actions, '.ap-rt-btn', Codicon.edit, localize('actionPlatform.routine.edit', "Edit"), store, () => {
 			this.startEditing(draftOf(routine));
 			this.render();
 		});
-		button(actions, '.ap-rt-btn', localize('actionPlatform.routine.archive', "Archive"), store, () => this.run(async () => {
-			const { confirmed } = await this.dialogService.confirm({ message: localize('actionPlatform.routine.archiveConfirm', "Archive {0}?", routine.name), detail: localize('actionPlatform.routine.archiveDetail', "It stops running. Its tasks stay in Tasks."), primaryButton: localize('actionPlatform.routine.archiveButton', "Archive") });
 
-			if (confirmed) {
-				await this.routines.archive(routine.id);
-				await this.group.closeEditor(this.input ?? undefined);
-			}
-		}));
+		const more = button(actions, `.ap-rt-btn.icon${codiconClass(Codicon.ellipsis)}`, '', store, () => this.showOverflow(more, routine));
+
+		more.title = localize('actionPlatform.routine.moreActions', "More Actions");
+		more.setAttribute('aria-label', more.title);
+		more.setAttribute('aria-haspopup', 'menu');
 
 		if (this.notice) {
 			const notice = append(page, $('.ap-rt-notice'));
@@ -300,52 +352,145 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			notice.setAttribute('role', 'status');
 		}
 
-		const tiles = append(page, $('.ap-rt-tiles'));
+		const metrics = append(page, $('.ap-rt-metrics'));
 		const outcomes = (outcome: string) => routine.runs.filter(run => run.outcome === outcome).length;
 
-		for (const [label, value] of [
-			[localize('actionPlatform.routine.tileRuns', "Runs"), routine.runs.length],
-			[localize('actionPlatform.routine.tileTasks', "Tasks"), own.length],
-			[localize('actionPlatform.routine.tileSkipped', "Skipped"), outcomes('skipped')],
-			[localize('actionPlatform.routine.tileFailed', "Failed"), outcomes('failed')],
+		for (const [icon, label, value] of [
+			[Codicon.play, localize('actionPlatform.routine.tileRuns', "Runs"), routine.runs.length],
+			[Codicon.checklist, localize('actionPlatform.routine.tileTasks', "Tasks"), own.length],
+			[Codicon.circleSlash, localize('actionPlatform.routine.tileSkipped', "Skipped"), outcomes('skipped')],
+			[Codicon.error, localize('actionPlatform.routine.tileFailed', "Failed"), outcomes('failed')],
 		] as const) {
-			const tile = append(tiles, $('.ap-rt-tile'));
+			const metric = append(metrics, $('.ap-rt-metric'));
 
-			append(tile, $('.ap-rt-tile-label')).textContent = label;
-			append(tile, $('.ap-rt-tile-value')).textContent = String(value);
+			append(metric, $(`span.ap-rt-metric-icon${ThemeIcon.asCSSSelector(icon)}`)).setAttribute('aria-hidden', 'true');
+
+			const text = append(metric, $('.ap-rt-metric-text'));
+
+			append(text, $('.ap-rt-metric-label')).textContent = label;
+			append(text, $('.ap-rt-metric-value')).textContent = String(value);
 		}
 
 		const columns = append(page, $('.ap-rt-columns'));
 		const left = append(columns, $('.ap-rt-col'));
 		const prompt = append(left, $('.ap-rt-card'));
 
-		append(prompt, $('.ap-rt-card-title')).textContent = localize('actionPlatform.routine.prompt', "Prompt");
+		this.cardTitle(prompt, Codicon.comment, localize('actionPlatform.routine.prompt', "Prompt"));
 		append(prompt, $('.ap-rt-prompt')).textContent = routine.prompt || localize('actionPlatform.routine.promptFromSkills', "The skills define what to do.");
 
-		const setup = append(left, $('.ap-rt-card'));
+		this.renderConfiguration(append(left, $('.ap-rt-card')), store, routine);
+		this.renderRuns(append(append(columns, $('.ap-rt-col')), $('.ap-rt-card')), store, routine);
+	}
 
-		append(setup, $('.ap-rt-card-title')).textContent = localize('actionPlatform.routine.setup', "Setup");
+	private cardTitle(parent: HTMLElement, icon: ThemeIcon, text: string): HTMLElement {
+		const head = append(parent, $('.ap-rt-card-head'));
 
-		for (const [label, value] of [
-			[localize('actionPlatform.routine.apps', "Apps"), routine.appKeys.map(key => this.appLabel(key)).join(', ')],
-			[localize('actionPlatform.routine.skills', "Skills"), routine.skills.map(skill => skill.name).join(', ') || localize('actionPlatform.routine.noSkills', "None")],
-			[localize('actionPlatform.routine.autonomy', "Autonomy"), `${autonomyLabel(routine.autonomy)}: ${autonomyHint(routine.autonomy)}`],
-			[localize('actionPlatform.routine.limits', "Limits"), localize('actionPlatform.routine.limitsValue', "Max {0} tasks per run{1}", routine.maxTasks, routine.skipIfActive ? localize('actionPlatform.routine.skipActive', " · skip if the last run is active") : '')],
-		]) {
-			const row = append(setup, $('.ap-rt-kv'));
+		append(head, $(`span.ap-rt-card-icon${ThemeIcon.asCSSSelector(icon)}`)).setAttribute('aria-hidden', 'true');
+		append(head, $('h2.ap-rt-card-title')).textContent = text;
 
-			append(row, $('span.ap-rt-k')).textContent = label;
-			append(row, $('span.ap-rt-v')).textContent = value;
+		return head;
+	}
+
+	private showOverflow(anchor: HTMLElement, routine: IRoutine): void {
+		this.contextMenuService.showContextMenu({
+			getAnchor: () => anchor,
+			getActions: () => [
+				toAction({ id: 'actionPlatform.routine.duplicate', label: localize('actionPlatform.routine.duplicate', "Duplicate"), run: () => this.run(async () => {
+					const copy = await this.routines.duplicate(routine.id);
+
+					this.notice = localize('actionPlatform.routine.duplicated', "Created {0}.", copy.name);
+					this.render();
+				}) }),
+				toAction({ id: 'actionPlatform.routine.copyId', label: localize('actionPlatform.routine.copyRoutineId', "Copy Routine ID"), run: () => this.clipboardService.writeText(routine.id) }),
+				toAction({ id: 'actionPlatform.routine.archive', label: localize('actionPlatform.routine.archive', "Archive"), run: () => this.run(async () => {
+					const { confirmed } = await this.dialogService.confirm({ message: localize('actionPlatform.routine.archiveConfirm', "Archive {0}?", routine.name), detail: localize('actionPlatform.routine.archiveDetail', "It stops running. Its tasks stay in Tasks."), primaryButton: localize('actionPlatform.routine.archiveButton', "Archive") });
+
+					if (confirmed) {
+						await this.routines.archive(routine.id);
+						await this.group.closeEditor(this.input ?? undefined);
+					}
+				}) }),
+			],
+			onHide: () => anchor.focus(),
+		});
+	}
+
+	private renderConfiguration(card: HTMLElement, store: DisposableStore, routine: IRoutine): void {
+		this.cardTitle(card, Codicon.settingsGear, localize('actionPlatform.routine.configuration', "Configuration"));
+
+		const row = (label: string) => {
+			const entry = append(card, $('.ap-rt-kv'));
+
+			append(entry, $('span.ap-rt-k')).textContent = label;
+
+			return append(entry, $('.ap-rt-v'));
+		};
+		const apps = row(localize('actionPlatform.routine.apps', "Apps"));
+
+		for (const key of routine.appKeys) {
+			const app = this.workspaces.apps().find(candidate => candidate.key === key);
+			const line = append(apps, $(`.ap-rt-app${app ? '' : '.missing'}`));
+
+			append(line, $(`span${ThemeIcon.asCSSSelector(app ? Codicon.repo : Codicon.warning)}`)).setAttribute('aria-hidden', 'true');
+			append(line, $('span.ap-rt-app-name')).textContent = app ? app.app.name : localize('actionPlatform.routine.appUnavailableDetail', "Unavailable app {0}", missingAppId(key));
+
+			if (app) {
+				append(line, $('span.ap-rt-app-project')).textContent = app.project.name;
+			}
+
+			const copy = button(line, `.ap-rt-icon-btn${codiconClass(Codicon.copy)}`, '', store, () => {
+				this.clipboardService.writeText(key);
+				copy.className = `ap-rt-icon-btn ${ThemeIcon.asClassName(Codicon.check)}`;
+				disposableTimeout(() => copy.className = `ap-rt-icon-btn ${ThemeIcon.asClassName(Codicon.copy)}`, 1500, store);
+			});
+
+			copy.title = localize('actionPlatform.routine.copyAppId', "Copy App ID");
+			copy.setAttribute('aria-label', localize('actionPlatform.routine.copyAppIdNamed', "Copy ID of {0}", app ? app.app.name : missingAppId(key)));
 		}
 
-		const history = append(columns, $('.ap-rt-col'));
-		const runs = append(history, $('.ap-rt-card'));
-		const runsHead = append(runs, $('.ap-rt-card-head'));
+		const schedule = row(localize('actionPlatform.routine.schedule', "Schedule"));
 
-		append(runsHead, $('.ap-rt-card-title')).textContent = localize('actionPlatform.routine.recent', "Recent runs");
+		schedule.textContent = summaryLine(scheduleLabel(routine.cron), timeZone());
+
+		const skills = row(localize('actionPlatform.routine.skills', "Skills"));
+
+		if (!routine.skills.length) {
+			skills.textContent = localize('actionPlatform.routine.noSkills', "None");
+		}
+
+		for (const skill of routine.skills) {
+			append(skills, $('span.ap-rt-tag')).textContent = skill.name;
+		}
+
+		const autonomy = row(localize('actionPlatform.routine.autonomy', "Autonomy"));
+
+		append(autonomy, $('.ap-rt-strong')).textContent = autonomyLabel(routine.autonomy);
+
+		const may = effectivePowers(routine.powers, routine.autonomy);
+		const allowed = [
+			may.issues ? localize('actionPlatform.routine.mayIssues', "Create issues") : '',
+			may.fix ? localize('actionPlatform.routine.mayFix', "Implement fixes in a worktree") : '',
+			may.pullRequest ? localize('actionPlatform.routine.mayPr', "Open pull requests") : '',
+			may.ship ? localize('actionPlatform.routine.mayShip', "Merge and release") : '',
+		].filter(Boolean);
+
+		append(autonomy, $('.ap-rt-muted')).textContent = allowed.length ? allowed.join(', ') : localize('actionPlatform.routine.readOnly', "Reads and reports only.");
+
+		if (routine.autonomy === 'full') {
+			const warning = append(autonomy, $('.ap-rt-line.warn'));
+
+			append(warning, $(`span${ThemeIcon.asCSSSelector(Codicon.warning)}`)).setAttribute('aria-hidden', 'true');
+			append(warning, $('span')).textContent = may.ship ? localize('actionPlatform.routine.fullShipWarning', "Merges and releases to production without asking. Use on trusted apps only.") : localize('actionPlatform.routine.fullNoShipWarning', "Full autonomy, with merge and release turned off.");
+		}
+
+		row(localize('actionPlatform.routine.limits', "Limits")).textContent = summaryLine(localize('actionPlatform.routine.maxTasksValue', "Max {0} tasks per run", routine.maxTasks), routine.skipIfActive ? localize('actionPlatform.routine.skipActive', "Skip if the last run is active") : undefined);
+	}
+
+	private renderRuns(card: HTMLElement, store: DisposableStore, routine: IRoutine): void {
+		this.cardTitle(card, Codicon.history, localize('actionPlatform.routine.recent', "Recent runs"));
 
 		if (!routine.runs.length) {
-			append(runs, $('.ap-rt-empty')).textContent = localize('actionPlatform.routine.noRuns', "No runs yet. Use Run Now to try it.");
+			append(card, $('.ap-rt-empty')).textContent = localize('actionPlatform.routine.noRuns', "No runs yet. Use Run Now to try it.");
 
 			return;
 		}
@@ -357,31 +502,14 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 		const first = this.runPage * RUNS_PER_PAGE;
 		const visible = ordered.slice(first, first + RUNS_PER_PAGE);
+		const timeline = append(card, $('.ap-rt-timeline'));
 
 		for (const run of visible) {
-			const row = append(runs, $('.ap-rt-run'));
-			const body = append(row, $('.ap-rt-run-body'));
-
-			append(row, $(`span.ap-rt-dot.${run.outcome === 'queued' ? 'active' : run.outcome === 'failed' ? 'needs' : 'paused'}`));
-			row.insertBefore(row.lastElementChild!, body);
-
-			const top = append(body, $('.ap-rt-run-top'));
-
-			append(top, $(`span.ap-rt-run-outcome.${run.outcome}`)).textContent = this.outcomeLabel(run.outcome);
-			append(top, $('.ap-rt-run-meta')).textContent = new Date(run.at).toLocaleString();
-			append(body, $('.ap-rt-run-title')).textContent = run.detail;
-
-			if (run.taskIds.length) {
-				const links = append(body, $('.ap-rt-run-tasks'));
-
-				for (const taskId of run.taskIds) {
-					button(links, '.ap-rt-task-chip', taskId, store, () => this.editorService.openEditor(new ActionPlatformTaskInput(taskId, this.tasks.get(taskId)?.title), { pinned: true })).title = localize('actionPlatform.routine.openTask', "Open {0}", taskId);
-				}
-			}
+			this.renderRun(append(timeline, $('.ap-rt-run')), store, run);
 		}
 
 		if (pages > 1) {
-			const pager = append(runs, $('.ap-rt-pager'));
+			const pager = append(card, $('.ap-rt-pager'));
 			const prev = button(pager, '.ap-rt-btn.small', localize('actionPlatform.routine.prevRuns', "Previous"), store, () => this.goToRunPage(this.runPage - 1));
 
 			append(pager, $('span.ap-rt-pager-label')).textContent = localize('actionPlatform.routine.runRange', "{0}-{1} of {2}", first + 1, first + visible.length, ordered.length);
@@ -393,24 +521,65 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 	}
 
+	private renderRun(row: HTMLElement, store: DisposableStore, run: IRoutineRun): void {
+		const body = append(row, $('.ap-rt-run-body'));
+		const top = append(body, $('.ap-rt-run-top'));
+		const when = append(top, $('span.ap-rt-run-meta'));
+		const detailed = run.outcome !== 'queued' && !!run.detail;
+
+		append(row, $(`span.ap-rt-dot.${run.outcome === 'queued' ? 'active' : run.outcome === 'failed' ? 'failed' : 'paused'}`));
+		row.insertBefore(row.lastElementChild!, body);
+		when.textContent = new Date(run.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+		when.title = timeZone();
+		row.classList.add(run.outcome);
+
+		const heading = append(body, $('.ap-rt-run-title'));
+
+		append(heading, $(`span.ap-rt-run-outcome.${run.outcome}`)).textContent = outcomeLabel(run.outcome);
+
+		if (run.taskIds.length) {
+			append(heading, $('span.ap-rt-run-count')).textContent = localize('actionPlatform.routine.runTasks', "{0} tasks", run.taskIds.length);
+		}
+
+		if (!detailed) {
+			append(body, $('.ap-rt-run-detail')).textContent = run.detail;
+		} else {
+			const detail = append(body, $('.ap-rt-run-detail'));
+			const open = this.expandedRuns.has(run.at);
+			const toggle = button(body, `.ap-rt-disclosure.small${codiconClass(open ? Codicon.chevronDown : Codicon.chevronRight)}`, localize('actionPlatform.routine.runDetails', "Details"), store, () => {
+				const expanded = !this.expandedRuns.has(run.at);
+
+				if (expanded) {
+					this.expandedRuns.add(run.at);
+				} else {
+					this.expandedRuns.delete(run.at);
+				}
+
+				detail.hidden = !expanded;
+				toggle.className = `ap-rt-disclosure small ${ThemeIcon.asClassName(expanded ? Codicon.chevronDown : Codicon.chevronRight)}`;
+				toggle.setAttribute('aria-expanded', String(expanded));
+			});
+
+			detail.textContent = run.detail;
+			detail.hidden = !open;
+			toggle.setAttribute('aria-expanded', String(open));
+			body.insertBefore(toggle, detail);
+		}
+
+		if (run.taskIds.length) {
+			const links = append(body, $('.ap-rt-run-tasks'));
+
+			for (const taskId of run.taskIds) {
+				const chip = this.actionButton(links, '.ap-rt-task-chip', Codicon.linkExternal, localize('actionPlatform.routine.openTaskLabel', "Open {0}", taskId), store, () => this.editorService.openEditor(new ActionPlatformTaskInput(taskId, this.tasks.get(taskId)?.title), { pinned: true }));
+
+				chip.title = localize('actionPlatform.routine.openTask', "Open {0}", taskId);
+			}
+		}
+	}
+
 	private goToRunPage(page: number): void {
 		this.runPage = Math.max(0, page);
 		this.render();
-	}
-
-	private appLabel(key: string): string {
-		const app = this.workspaces.apps().find(candidate => candidate.key === key);
-
-		return app ? `${app.project.name} / ${app.app.name}` : key.split('/').pop() ?? key;
-	}
-
-	private outcomeLabel(outcome: string): string {
-		switch (outcome) {
-			case 'queued': return localize('actionPlatform.routine.outcomeQueued', "Queued");
-			case 'skipped': return localize('actionPlatform.routine.outcomeSkipped', "Skipped");
-			case 'failed': return localize('actionPlatform.routine.outcomeFailed', "Failed");
-			default: return outcome;
-		}
 	}
 
 	private field(parent: HTMLElement, label: string): HTMLElement {
@@ -421,23 +590,13 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		return wrap;
 	}
 
-	private chips(parent: HTMLElement, store: DisposableStore, items: readonly { readonly label: string; readonly selected: boolean; readonly run: () => void }[]): void {
-		const row = append(parent, $('.ap-rt-chips'));
-
-		for (const item of items) {
-			const chip = button(row, `.ap-rt-chip${item.selected ? '.selected' : ''}`, item.label, store, item.run);
-
-			chip.setAttribute('aria-pressed', String(item.selected));
-		}
-	}
-
 	private startEditing(draft: IDraft): void {
 		this.draft = draft;
 		this.snapshot = JSON.stringify(draft);
 		this.editing = true;
 		this.attempted = false;
 		this.freqOverride = undefined;
-		this.skillsOpen = false;
+		this.skillsUi = new SkillsUiState();
 		this.cronOpen = false;
 		this.saving = false;
 	}
@@ -463,11 +622,25 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 	}
 
-	private fieldError(parent: HTMLElement, problem: string | undefined, key: string): void {
+	private fieldError(parent: HTMLElement, key: RoutineProblem, ...marks: HTMLElement[]): HTMLElement {
 		const error = append(parent, $('.ap-rt-field-error'));
 
 		error.setAttribute('role', 'alert');
-		error.textContent = this.attempted && problem === key ? this.problemText(key) : '';
+		this.errorEls.set(key, error);
+		this.markEls.set(key, marks);
+
+		return error;
+	}
+
+	private refreshErrors(): void {
+		const problems = this.attempted ? routineProblems(this.draft) : [];
+
+		for (const [key, error] of this.errorEls) {
+			const bad = problems.includes(key);
+
+			error.textContent = bad ? this.problemText(key) : '';
+			this.markEls.get(key)?.forEach(mark => mark.classList.toggle('invalid', bad));
+		}
 	}
 
 	private sectionTitle(parent: HTMLElement, icon: ThemeIcon, text: string): HTMLElement {
@@ -481,53 +654,80 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 	private renderForm(page: HTMLElement, store: DisposableStore, existing: IRoutine | undefined): void {
 		const draft = this.draft;
-		const problem = validateRoutine(draft);
 		const scroll = this.scroller = append(page, $('.ap-rt-scroll'));
 		const head = append(scroll, $('.ap-rt-form-head'));
 
+		this.errorEls.clear();
+		this.markEls.clear();
 		append(head, $('h1')).textContent = existing ? localize('actionPlatform.routine.editTitle', "Edit Routine") : localize('actionPlatform.routine.newTitle', "New Routine");
 		append(head, $('.ap-rt-sub')).textContent = localize('actionPlatform.routine.subtitle', "Schedule an agent to work across your apps.");
 
 		const grid = append(scroll, $('.ap-rt-grid'));
 		const main = append(grid, $('.ap-rt-main'));
 		const side = append(grid, $('.ap-rt-aside'));
-
 		const nameField = this.field(main, localize('actionPlatform.routine.name', "Name"));
 		const name = append(nameField, $('input')) as HTMLInputElement;
 
 		name.value = draft.name;
-		name.placeholder = localize('actionPlatform.routine.namePlaceholder', "e.g. Nightly dependency review");
-		name.classList.toggle('invalid', this.attempted && problem === 'name');
-		store.add(addDisposableListener(name, EventType.INPUT, () => draft.name = name.value));
-		this.fieldError(nameField, problem, 'name');
+		name.dataset.focus = 'name';
+		name.placeholder = localize('actionPlatform.routine.namePlaceholder', "Nightly dependency review");
+		store.add(addDisposableListener(name, EventType.INPUT, () => {
+			draft.name = name.value;
+			this.refreshErrors();
+		}));
+		this.fieldError(nameField, 'name', name);
 
-		this.renderPrompt(main, store, problem);
-		this.renderApps(main, store, problem);
-		this.renderSkills(main, store, problem);
-		this.renderSchedule(side, store, problem);
+		this.renderPrompt(main, store);
+
+		const choices: IAppChoice[] = this.workspaces.apps().map(app => ({ key: app.key, project: app.project.name, app: app.app.name }));
+		const apps = renderAppsPicker(main, store, choices, draft, () => this.refreshErrors());
+
+		this.fieldError(apps.section, 'apps', ...(apps.searchBox ? [apps.searchBox] : []));
+
+		const skills = renderSkillsSection(main, store, this.routines, draft, this.skillsUi, () => this.refreshErrors(), action => this.run(action));
+
+		this.errorEls.set('skill', skills.error);
+		this.markEls.set('skill', []);
+		this.renderSchedule(side, store);
 		this.renderAutonomy(side, store);
 		this.renderPermissions(side, store);
 		this.renderLimits(side, store);
+		append(scroll, $('.ap-rt-scroll-end'));
 
 		const footer = append(page, $('.ap-rt-footer'));
 		const left = append(footer, $('.ap-rt-footer-side'));
 		const right = append(footer, $('.ap-rt-footer-side'));
 		const buttons: HTMLButtonElement[] = [];
-		const save = (active: boolean) => this.run(async () => {
+		const save = (active: boolean, trigger: HTMLButtonElement) => this.run(async () => {
 			if (this.saving) {
 				return;
 			}
 
 			this.attempted = true;
 
-			if (validateRoutine(draft)) {
-						this.render();
+			const problems = routineProblems(draft);
+
+			if (problems.length) {
+				this.refreshErrors();
+
+				const first = FORM_ORDER.find(key => problems.includes(key));
+
+				if (first === 'skill') {
+					this.skillsUi.open = true;
+				} else if (first === 'cron') {
+					this.cronOpen = true;
+				}
+
+				this.pendingFocus = first;
+				this.render();
 
 				return;
 			}
 
 			this.saving = true;
 			buttons.forEach(entry => entry.disabled = true);
+			trigger.classList.add('busy');
+			trigger.setAttribute('aria-busy', 'true');
 
 			const fields = { name: draft.name.trim(), prompt: draft.prompt, cron: draft.cron.trim(), appKeys: draft.appKeys, skills: draft.skills, autonomy: draft.autonomy, powers: effectivePowers(draft.powers, draft.autonomy), maxTasks: draft.maxTasks, skipIfActive: draft.skipIfActive };
 
@@ -547,22 +747,29 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			} finally {
 				this.saving = false;
 				buttons.forEach(entry => entry.disabled = false);
+				trigger.classList.remove('busy');
+				trigger.removeAttribute('aria-busy');
 			}
 		});
 
 		button(left, '.ap-rt-btn.tertiary', localize('actionPlatform.routine.cancel', "Cancel"), store, () => this.leaveForm(existing));
 
 		if (existing) {
-			buttons.push(button(right, '.ap-rt-btn.primary', localize('actionPlatform.routine.save', "Save"), store, () => save(existing.active)));
+			const saveButton = button(right, '.ap-rt-btn.primary', localize('actionPlatform.routine.save', "Save"), store, () => save(existing.active, saveButton));
+
+			buttons.push(saveButton);
 		} else {
-			buttons.push(button(right, '.ap-rt-btn', localize('actionPlatform.routine.createPaused', "Create as Paused"), store, () => save(false)));
-			buttons.push(button(right, '.ap-rt-btn.primary', localize('actionPlatform.routine.createActivate', "Create and Activate"), store, () => save(true)));
+			const paused = button(right, '.ap-rt-btn', localize('actionPlatform.routine.createPaused', "Create as Paused"), store, () => save(false, paused));
+			const activate = button(right, '.ap-rt-btn.primary', localize('actionPlatform.routine.createActivate', "Create and Activate"), store, () => save(true, activate));
+
+			buttons.push(paused, activate);
 		}
 
 		buttons.forEach(entry => entry.disabled = this.saving);
+		this.refreshErrors();
 	}
 
-	private problemText(problem: string): string {
+	private problemText(problem: RoutineProblem): string {
 		switch (problem) {
 			case 'name': return localize('actionPlatform.routine.errName', "Give the routine a name.");
 			case 'prompt': return localize('actionPlatform.routine.errPrompt', "Write a prompt or add a skill.");
@@ -572,247 +779,32 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 	}
 
-	private renderPrompt(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
+	private renderPrompt(parent: HTMLElement, store: DisposableStore): void {
 		const draft = this.draft;
 		const field = this.field(parent, localize('actionPlatform.routine.promptLabel', "Prompt"));
-		const box = append(field, $('.ap-rt-prompt-box'));
-		const text = append(box, $('textarea')) as HTMLTextAreaElement;
+		const text = append(field, $('textarea')) as HTMLTextAreaElement;
 
 		text.value = draft.prompt;
-		text.placeholder = localize('actionPlatform.routine.promptPlaceholder', "Describe what the agent should check, decide and do on each run...");
-		box.classList.toggle('expanded', this.promptExpanded);
-		box.classList.toggle('invalid', this.attempted && problem === 'prompt');
-		store.add(addDisposableListener(text, EventType.INPUT, () => draft.prompt = text.value));
+		text.rows = 3;
+		text.dataset.focus = 'prompt';
+		text.placeholder = localize('actionPlatform.routine.promptPlaceholder', "Describe what the agent should check, decide and do on each run.");
+		store.add(addDisposableListener(text, EventType.INPUT, () => {
+			draft.prompt = text.value;
 
-		const bar = append(box, $('.ap-rt-prompt-bar'));
-		const expand = button(bar, '.ap-rt-icon-btn', '', store, () => {
-			this.promptExpanded = !this.promptExpanded;
-			box.classList.toggle('expanded', this.promptExpanded);
-			expand.className = `ap-rt-icon-btn ${ThemeIcon.asClassName(this.promptExpanded ? Codicon.screenNormal : Codicon.screenFull)}`;
-			expand.title = this.promptExpanded ? localize('actionPlatform.routine.collapsePrompt', "Collapse Editor") : localize('actionPlatform.routine.expandPrompt', "Expand Editor");
-		});
-
-		expand.className = `ap-rt-icon-btn ${ThemeIcon.asClassName(this.promptExpanded ? Codicon.screenNormal : Codicon.screenFull)}`;
-		expand.title = this.promptExpanded ? localize('actionPlatform.routine.collapsePrompt', "Collapse Editor") : localize('actionPlatform.routine.expandPrompt', "Expand Editor");
-		expand.setAttribute('aria-label', expand.title);
-		this.fieldError(field, problem, 'prompt');
-	}
-
-	private renderApps(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
-		const draft = this.draft;
-		const section = append(parent, $('.ap-rt-block'));
-		const head = append(section, $('.ap-rt-block-head'));
-
-		append(head, $('h2')).textContent = localize('actionPlatform.routine.appsLabel', "Apps");
-
-		const count = append(head, $('span.ap-rt-count'));
-		const choices: IAppChoice[] = this.workspaces.apps().map(app => ({ key: app.key, project: app.project.name, app: app.app.name }));
-
-		if (!choices.length) {
-			append(section, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.noWorkspaceApps', "No apps yet. Sign in and sync a workspace first.");
-			this.fieldError(section, problem, 'apps');
-
-			return;
-		}
-
-		const picker = append(section, $('.ap-rt-picker'));
-		const search = append(picker, $('input')) as HTMLInputElement;
-		const popover = append(picker, $('.ap-rt-popover'));
-		const selected = append(section, $('.ap-rt-selected'));
-		const byKey = new Map(choices.map(choice => [choice.key, choice]));
-		let query = '';
-		let open = false;
-		let active = 0;
-		let options: IAppChoice[] = [];
-
-		search.placeholder = localize('actionPlatform.routine.appsSearch', "Search apps by name or project...");
-		search.setAttribute('role', 'combobox');
-		search.setAttribute('aria-controls', 'ap-rt-apps-list');
-		search.setAttribute('aria-label', search.placeholder);
-		popover.id = 'ap-rt-apps-list';
-		popover.setAttribute('role', 'listbox');
-		popover.setAttribute('aria-multiselectable', 'true');
-
-		const toggle = (key: string) => {
-			draft.appKeys = draft.appKeys.includes(key) ? draft.appKeys.filter(existing => existing !== key) : [...draft.appKeys, key];
-			renderAll();
-		};
-		const renderSelected = () => {
-			clearNode(selected);
-			count.textContent = localize('actionPlatform.routine.appsSelected', "{0} selected", draft.appKeys.length);
-
-			for (const key of draft.appKeys) {
-				const choice = byKey.get(key);
-				const row = append(selected, $('.ap-rt-selected-row'));
-
-				append(row, $(`span${ThemeIcon.asCSSSelector(Codicon.repo)}`)).setAttribute('aria-hidden', 'true');
-				append(row, $('span.ap-rt-selected-project')).textContent = choice?.project ?? key.split('/')[0];
-				append(row, $('span.ap-rt-selected-sep')).textContent = '/';
-				append(row, $('span.ap-rt-selected-app')).textContent = choice?.app ?? key.split('/').pop() ?? key;
-
-				const remove = button(row, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.close).split(' ').join('.')}`, '', store, () => toggle(key));
-
-				remove.title = localize('actionPlatform.routine.removeApp', "Remove");
-				remove.setAttribute('aria-label', localize('actionPlatform.routine.removeAppNamed', "Remove {0}", choice?.app ?? key));
-			}
-		};
-		const renderOptions = () => {
-			let activeRow: HTMLElement | undefined;
-
-			clearNode(popover);
-			popover.classList.toggle('open', open);
-			search.setAttribute('aria-expanded', String(open));
-			options = [];
-
-			if (!open) {
-				return;
+			if (text.scrollHeight > text.clientHeight) {
+				text.style.height = `${Math.min(360, text.scrollHeight + 2)}px`;
 			}
 
-			const groups = groupAppChoices(choices, query);
-
-			if (!groups.length) {
-				append(popover, $('.ap-rt-hint.pad')).textContent = localize('actionPlatform.routine.appsNone', "No apps match.");
-			}
-
-			for (const group of groups) {
-				append(popover, $('.ap-rt-group')).textContent = group.project;
-
-				for (const choice of group.apps) {
-					const index = options.push(choice) - 1;
-					const checked = draft.appKeys.includes(choice.key);
-					const row = append(popover, $(`.ap-rt-option${index === active ? '.active' : ''}${checked ? '.checked' : ''}`));
-
-					if (index === active) {
-						activeRow = row;
-					}
-
-					row.setAttribute('role', 'option');
-					row.setAttribute('aria-selected', String(checked));
-					append(row, $(`span${ThemeIcon.asCSSSelector(checked ? Codicon.check : Codicon.blank)}`)).setAttribute('aria-hidden', 'true');
-					append(row, $('span')).textContent = choice.app;
-					store.add(addDisposableListener(row, EventType.MOUSE_DOWN, e => {
-						e.preventDefault();
-						active = index;
-						toggle(choice.key);
-					}));
-				}
-			}
-
-			activeRow?.scrollIntoView({ block: 'nearest' });
-		};
-		const renderAll = () => {
-			renderSelected();
-			renderOptions();
-		};
-
-		store.add(addDisposableListener(search, EventType.FOCUS, () => {
-			open = true;
-			renderOptions();
+			this.refreshErrors();
 		}));
-		store.add(addDisposableListener(search, EventType.INPUT, () => {
-			query = search.value;
-			active = 0;
-			open = true;
-			renderOptions();
-		}));
-		store.add(addDisposableListener(search, EventType.KEY_DOWN, e => {
-			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-				e.preventDefault();
-				open = true;
-				active = options.length ? (active + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length : 0;
-				renderOptions();
-			} else if (e.key === 'Enter' && open && options[active]) {
-				e.preventDefault();
-				toggle(options[active].key);
-			} else if (e.key === 'Escape' && open) {
-				e.preventDefault();
-				e.stopPropagation();
-				open = false;
-				renderOptions();
-			}
-		}));
-		store.add(addDisposableListener(search, EventType.BLUR, () => {
-			open = false;
-			renderOptions();
-		}));
-		renderAll();
-		this.fieldError(section, problem, 'apps');
-	}
+		this.fieldError(field, 'prompt', text);
 
-	private addSkill(skill: RoutineSkill): void {
-		const draft = this.draft;
-
-		draft.skills = [...draft.skills.filter(existing => existing.name !== skill.name), skill];
-		this.render();
-	}
-
-	private renderSkills(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
-		const draft = this.draft;
-		const section = append(parent, $('.ap-rt-block'));
-		const head = append(section, $('.ap-rt-block-head'));
-
-		append(head, $('h2')).textContent = localize('actionPlatform.routine.skillsLabel', "Skills");
-		append(section, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.skillsHint', "Combine skills to give the agent the right capabilities for this routine.");
-
-		const row = append(section, $('.ap-rt-skill-chips'));
-		const add = button(row, '.ap-rt-btn.small', localize('actionPlatform.routine.addSkillButton', "+ Add skill"), store, () => {
-			this.skillsOpen = !this.skillsOpen;
-			this.render();
-		});
-
-		add.setAttribute('aria-expanded', String(this.skillsOpen));
-
-		for (const skill of draft.skills) {
-			const chip = append(row, $('.ap-rt-skill-chip'));
-
-			append(chip, $('span')).textContent = skill.name;
-			append(chip, $('span.ap-rt-chip-kind')).textContent = skill.kind === 'inline' ? localize('actionPlatform.routine.ownSkill', "own") : '';
-
-			const remove = button(chip, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.close).split(' ').join('.')}`, '', store, () => {
-				draft.skills = draft.skills.filter(existing => existing.name !== skill.name);
-				this.render();
-			});
-
-			remove.title = localize('actionPlatform.routine.removeSkill', "Remove");
-			remove.setAttribute('aria-label', localize('actionPlatform.routine.removeSkillNamed', "Remove {0}", skill.name));
-		}
-
-		this.fieldError(section, problem, 'skill');
-
-		if (!this.skillsOpen) {
-			return;
-		}
-
-		const panel = append(section, $('.ap-rt-skill-panel'));
-		const tabs: readonly (readonly [SkillTab, string])[] = [
-			['library', localize('actionPlatform.routine.tabLibrary', "My Library")],
-			['hub', localize('actionPlatform.routine.tabHub', "Hub")],
-			['installed', localize('actionPlatform.routine.tabInstalled', "Installed")],
-			['name', localize('actionPlatform.routine.tabByName', "By name")],
-			['write', localize('actionPlatform.routine.tabWrite', "Write my own")],
-		];
-
-		store.add(addDisposableListener(panel, EventType.KEY_DOWN, e => {
-			if (e.key === 'Escape') {
-				e.stopPropagation();
-				this.skillsOpen = false;
-				this.render();
-			}
-		}));
-		this.chips(panel, store, tabs.map(([id, label]) => ({ label, selected: this.skillTab === id, run: () => { this.skillTab = id; this.render(); } })));
-
-		const body = append(panel, $('.ap-rt-skill-body'));
-
-		switch (this.skillTab) {
-			case 'library': return this.renderLibrary(body, store);
-			case 'hub': return this.renderHub(body, store);
-			case 'installed': return this.renderInstalled(body, store);
-			case 'name': return this.renderByName(body, store);
-			default: return this.renderWrite(body, store);
+		if (text.scrollHeight > text.clientHeight) {
+			text.style.height = `${Math.min(360, text.scrollHeight + 2)}px`;
 		}
 	}
 
-	private renderSchedule(parent: HTMLElement, store: DisposableStore, problem: string | undefined): void {
+	private renderSchedule(parent: HTMLElement, store: DisposableStore): void {
 		const draft = this.draft;
 		const section = append(parent, $('.ap-rt-panel'));
 
@@ -820,11 +812,12 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 		const base = specFromCron(draft.cron);
 		const spec = (): IScheduleSpec => ({ ...base, frequency: this.freqOverride ?? base.frequency, cron: draft.cron });
-		const apply = (change: Partial<IScheduleSpec>) => {
+		const apply = (change: Partial<IScheduleSpec>, focus: string) => {
 			const next = { ...spec(), ...change };
 
 			this.freqOverride = next.frequency;
 			draft.cron = cronFromSpec(next);
+			this.pendingFocus = focus;
 			this.render();
 		};
 		const current = spec();
@@ -838,6 +831,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			custom: localize('actionPlatform.routine.freqCustom', "Custom cron"),
 		};
 
+		frequency.dataset.focus = 'frequency';
 		frequency.setAttribute('aria-label', localize('actionPlatform.routine.frequency', "Frequency"));
 
 		for (const id of SCHEDULE_FREQUENCIES) {
@@ -845,7 +839,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		}
 
 		frequency.value = current.frequency;
-		store.add(addDisposableListener(frequency, EventType.CHANGE, () => apply({ frequency: frequency.value as ScheduleFrequency })));
+		store.add(addDisposableListener(frequency, EventType.CHANGE, () => apply({ frequency: frequency.value as ScheduleFrequency }, 'frequency')));
 
 		const pad = (value: number) => String(value).padStart(2, '0');
 
@@ -856,20 +850,22 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			minute.min = '0';
 			minute.max = '59';
 			minute.value = String(current.minute);
+			minute.dataset.focus = 'minute';
 			minute.title = localize('actionPlatform.routine.atMinute', "Minute of the hour");
 			minute.setAttribute('aria-label', minute.title);
-			store.add(addDisposableListener(minute, EventType.CHANGE, () => apply({ minute: Math.min(59, Math.max(0, Math.floor(Number(minute.value)) || 0)) })));
+			store.add(addDisposableListener(minute, EventType.CHANGE, () => apply({ minute: Math.min(59, Math.max(0, Math.floor(Number(minute.value)) || 0)) }, 'minute')));
 		} else if (current.frequency !== 'custom') {
 			const time = append(row, $('input')) as HTMLInputElement;
 
 			time.type = 'time';
 			time.value = `${pad(current.hour)}:${pad(current.minute)}`;
+			time.dataset.focus = 'time';
 			time.setAttribute('aria-label', localize('actionPlatform.routine.time', "Time"));
 			store.add(addDisposableListener(time, EventType.CHANGE, () => {
 				const [hour, minute] = time.value.split(':').map(Number);
 
 				if (Number.isFinite(hour) && Number.isFinite(minute)) {
-					apply({ hour, minute });
+					apply({ hour, minute }, 'time');
 				}
 			}));
 		}
@@ -878,26 +874,28 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			const day = append(section, $('select')) as HTMLSelectElement;
 			const days = [localize('actionPlatform.routine.sunday', "Sunday"), localize('actionPlatform.routine.monday', "Monday"), localize('actionPlatform.routine.tuesday', "Tuesday"), localize('actionPlatform.routine.wednesday', "Wednesday"), localize('actionPlatform.routine.thursday', "Thursday"), localize('actionPlatform.routine.friday', "Friday"), localize('actionPlatform.routine.saturday', "Saturday")];
 
+			day.dataset.focus = 'weekday';
 			day.setAttribute('aria-label', localize('actionPlatform.routine.weekday', "Day of the week"));
 			days.forEach((label, index) => day.add(new Option(label, String(index))));
 			day.value = String(current.weekday);
-			store.add(addDisposableListener(day, EventType.CHANGE, () => apply({ weekday: Number(day.value) })));
+			store.add(addDisposableListener(day, EventType.CHANGE, () => apply({ weekday: Number(day.value) }, 'weekday')));
 		}
 
 		const zone = append(section, $('.ap-rt-line'));
 
 		append(zone, $(`span${ThemeIcon.asCSSSelector(Codicon.globe)}`)).setAttribute('aria-hidden', 'true');
-		append(zone, $('span')).textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		append(zone, $('span')).textContent = timeZone();
 
-		const toggle = button(section, '.ap-rt-disclosure', localize('actionPlatform.routine.cronExpression', "Cron expression"), store, () => {
+		const toggle = button(section, `.ap-rt-disclosure${codiconClass(this.cronOpen ? Codicon.chevronDown : Codicon.chevronRight)}`, localize('actionPlatform.routine.cronExpression', "Cron expression"), store, () => {
 			this.cronOpen = !this.cronOpen;
+			this.pendingFocus = 'cron-toggle';
 			this.render();
 		});
 
-		toggle.classList.add(...ThemeIcon.asClassName(this.cronOpen ? Codicon.chevronDown : Codicon.chevronRight).split(' '));
+		toggle.dataset.focus = 'cron-toggle';
 		toggle.setAttribute('aria-expanded', String(this.cronOpen));
 
-		const next = append(section, $('.ap-rt-line'));
+		const next = $('.ap-rt-line');
 		const update = () => {
 			const at = parseCron(draft.cron) ? nextCronRun(draft.cron, Date.now()) : undefined;
 
@@ -905,28 +903,29 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			next.classList.toggle('invalid', at === undefined);
 		};
 
-		if (this.cronOpen) {
-			const cron = append(section, $('input.ap-rt-mono')) as HTMLInputElement;
+		let cron: HTMLInputElement | undefined;
 
+		if (this.cronOpen) {
+			cron = append(section, $('input.ap-rt-mono')) as HTMLInputElement;
 			cron.value = draft.cron;
 			cron.readOnly = current.frequency !== 'custom';
+			cron.dataset.focus = 'cron';
 			cron.setAttribute('aria-label', localize('actionPlatform.routine.cronLabel', "Cron expression"));
 			store.add(addDisposableListener(cron, EventType.INPUT, () => {
-				draft.cron = cron.value;
+				draft.cron = cron!.value;
 				update();
+				this.refreshErrors();
 			}));
-			section.insertBefore(cron, next);
 		}
 
-		append(next, $('span'));
+		section.appendChild(next);
 		update();
-		this.fieldError(section, problem, 'cron');
+		this.fieldError(section, 'cron', ...(cron ? [cron] : []));
 
 		const notice = append(section, $('.ap-rt-line.muted'));
 
 		append(notice, $(`span${ThemeIcon.asCSSSelector(Codicon.info)}`)).setAttribute('aria-hidden', 'true');
 		append(notice, $('span')).textContent = localize('actionPlatform.routine.localOnly', "Runs only while Action Studio is open.");
-		next.parentElement!.insertBefore(next, notice);
 	}
 
 	private renderAutonomy(parent: HTMLElement, store: DisposableStore): void {
@@ -936,17 +935,31 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		this.sectionTitle(section, Codicon.shield, localize('actionPlatform.routine.autonomyLabel', "Autonomy"));
 
 		const group = append(section, $('.ap-rt-segmented'));
+		const choose = (level: AutonomyLevel) => {
+			draft.autonomy = level;
+			draft.powers = effectivePowers(draft.powers, level);
+			this.pendingFocus = `autonomy-${level}`;
+			this.render();
+		};
 
 		group.setAttribute('role', 'radiogroup');
 		group.setAttribute('aria-label', localize('actionPlatform.routine.autonomyLabel', "Autonomy"));
+		store.add(addDisposableListener(group, EventType.KEY_DOWN, e => {
+			if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') {
+				return;
+			}
+
+			const index = AUTONOMY_LEVELS.indexOf(draft.autonomy);
+
+			e.preventDefault();
+			choose(AUTONOMY_LEVELS[(index + (e.key === 'ArrowRight' ? 1 : -1) + AUTONOMY_LEVELS.length) % AUTONOMY_LEVELS.length]);
+		}));
 
 		for (const level of AUTONOMY_LEVELS) {
-			const option = button(group, `.ap-rt-segment${draft.autonomy === level ? '.selected' : ''}`, autonomyLabel(level), store, () => {
-				draft.autonomy = level;
-				draft.powers = effectivePowers(draft.powers, level);
-				this.render();
-			});
+			const option = button(group, `.ap-rt-segment${draft.autonomy === level ? '.selected' : ''}`, autonomyLabel(level), store, () => choose(level));
 
+			option.dataset.focus = `autonomy-${level}`;
+			option.tabIndex = draft.autonomy === level ? 0 : -1;
 			option.setAttribute('role', 'radio');
 			option.setAttribute('aria-checked', String(draft.autonomy === level));
 		}
@@ -963,8 +976,9 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 	private renderPermissions(parent: HTMLElement, store: DisposableStore): void {
 		const draft = this.draft;
-		const section = append(parent, $('.ap-rt-panel.plain'));
+		const section = append(parent, $('.ap-rt-panel'));
 
+		this.sectionTitle(section, Codicon.checklist, localize('actionPlatform.routine.permissions', "Permissions"));
 		append(section, $('.ap-rt-label')).textContent = localize('actionPlatform.routine.mayLabel', "The agent may");
 
 		const powers: readonly (readonly [keyof IRoutinePowers, string])[] = [
@@ -993,7 +1007,10 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 	private renderLimits(parent: HTMLElement, store: DisposableStore): void {
 		const draft = this.draft;
-		const section = append(parent, $('.ap-rt-panel.plain'));
+		const section = append(parent, $('.ap-rt-panel'));
+
+		this.sectionTitle(section, Codicon.dashboard, localize('actionPlatform.routine.limits', "Limits"));
+
 		const field = this.field(section, localize('actionPlatform.routine.maxTasks', "Max tasks per run"));
 		const stepper = append(field, $('.ap-rt-stepper'));
 		const max = append(stepper, $('input')) as HTMLInputElement;
@@ -1008,8 +1025,8 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		max.value = String(draft.maxTasks);
 		store.add(addDisposableListener(max, EventType.CHANGE, () => set(Number(max.value))));
 
-		const minus = button(stepper, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.remove).split(' ').join('.')}`, '', store, () => set(draft.maxTasks - 1));
-		const plus = button(stepper, `.ap-rt-icon-btn.${ThemeIcon.asClassName(Codicon.add).split(' ').join('.')}`, '', store, () => set(draft.maxTasks + 1));
+		const minus = button(stepper, `.ap-rt-icon-btn${codiconClass(Codicon.remove)}`, '', store, () => set(draft.maxTasks - 1));
+		const plus = button(stepper, `.ap-rt-icon-btn${codiconClass(Codicon.add)}`, '', store, () => set(draft.maxTasks + 1));
 
 		minus.title = localize('actionPlatform.routine.decrease', "Decrease");
 		minus.setAttribute('aria-label', minus.title);
@@ -1024,199 +1041,6 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		skip.title = localize('actionPlatform.routine.skipTooltip', "Skip this execution if the previous run is still active.");
 		store.add(addDisposableListener(box, EventType.CHANGE, () => draft.skipIfActive = box.checked));
 		append(skip, $('span')).textContent = localize('actionPlatform.routine.skipOverlapping', "Skip overlapping runs");
-	}
-
-	private skillRow(parent: HTMLElement, name: string, description: string, store: DisposableStore, actions: readonly (readonly [string, () => unknown])[]): void {
-		const row = append(parent, $('.ap-rt-skill-row'));
-		const text = append(row, $('.ap-rt-skill-text'));
-
-		append(text, $('.ap-rt-skill-name')).textContent = name;
-		append(text, $('.ap-rt-hint')).textContent = description;
-
-		for (const [label, run] of actions) {
-			button(row, '.ap-rt-btn.small', label, store, run);
-		}
-	}
-
-	private renderLibrary(body: HTMLElement, store: DisposableStore): void {
-		const library = this.routines.library();
-
-		if (!library.length) {
-			append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.libraryEmpty', "Nothing saved yet. Write a skill and tick Save to my skills library.");
-		}
-
-		for (const skill of library) {
-			this.skillRow(body, skill.name, skill.description, store, [
-				[localize('actionPlatform.routine.use', "Use"), () => this.addSkill({ kind: 'inline', name: skill.name, description: skill.description, body: skill.body })],
-				[localize('actionPlatform.routine.editSkill', "Edit"), () => this.openWriter(skill)],
-				[localize('actionPlatform.routine.deleteSkill', "Delete"), () => this.run(() => this.routines.deleteSkill(skill.name))],
-			]);
-		}
-
-		append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.libraryHint', "Your own skills, saved on this machine. Use copies the instructions into this routine.");
-	}
-
-	private openWriter(skill: Pick<ISavedSkill, 'name' | 'description' | 'body'>): void {
-		this.write = { name: skill.name, description: skill.description, body: skill.body, save: true };
-		this.skillTab = 'write';
-		this.render();
-	}
-
-	private renderHub(body: HTMLElement, store: DisposableStore): void {
-		const row = append(body, $('.ap-rt-search'));
-		const input = append(row, $('input')) as HTMLInputElement;
-
-		input.value = this.hubQuery;
-		input.placeholder = localize('actionPlatform.routine.hubSearch', "Search the hub");
-		input.setAttribute('aria-label', input.placeholder);
-
-		const search = async () => {
-			this.hubQuery = input.value;
-			this.hubBusy = localize('actionPlatform.routine.hubSearching', "Searching...");
-			this.hubError = undefined;
-			this.render();
-
-			try {
-				this.hubItems = await this.routines.searchHub(this.hubQuery);
-			} catch (err) {
-				this.hubItems = [];
-				this.hubError = toErrorMessage(err);
-			}
-
-			this.hubBusy = undefined;
-			this.render();
-		};
-
-		store.add(addDisposableListener(input, EventType.INPUT, () => this.hubQuery = input.value));
-		store.add(addDisposableListener(input, EventType.KEY_DOWN, e => {
-			if (e.key === 'Enter') {
-				search();
-			}
-		}));
-		button(row, '.ap-rt-btn', localize('actionPlatform.routine.hubSearchButton', "Search"), store, search);
-
-		if (this.hubBusy) {
-			append(body, $('.ap-rt-hint')).textContent = this.hubBusy;
-		}
-
-		if (this.hubError) {
-			const error = append(body, $('.ap-rt-error'));
-
-			error.setAttribute('role', 'alert');
-			error.textContent = this.hubError;
-		}
-
-		if (!this.hubItems && !this.hubBusy) {
-			search();
-		}
-
-		for (const item of this.hubItems ?? []) {
-			this.skillRow(body, item.version ? `${item.slug} v${item.version}` : item.slug, item.description, store, [
-				[localize('actionPlatform.routine.install', "Install and Add"), () => this.run(async () => {
-					this.hubBusy = localize('actionPlatform.routine.hubInstalling', "Installing {0}...", item.slug);
-					this.render();
-
-					try {
-						await this.routines.installFromHub(item.slug);
-						this.installed = undefined;
-						this.addSkill({ kind: 'named', name: item.slug });
-					} finally {
-						this.hubBusy = undefined;
-						this.render();
-					}
-				})],
-			]);
-		}
-
-		append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.hubHint', "Skills from the Action Platform hub. Install and Add installs the skill and selects it for this routine.");
-	}
-
-	private renderInstalled(body: HTMLElement, store: DisposableStore): void {
-		if (!this.installed) {
-			append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.loading', "Loading...");
-			this.routines.installedSkills().then(skills => {
-				this.installed = skills;
-				this.render();
-			});
-
-			return;
-		}
-
-		if (!this.installed.length) {
-			append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.installedEmpty', "No skills found in ~/.claude/skills. Install one from the Hub.");
-		}
-
-		for (const skill of this.installed) {
-			this.skillRow(body, skill.name, skill.description, store, [
-				[this.draft.skills.some(existing => existing.name === skill.name) ? localize('actionPlatform.routine.added', "Added") : localize('actionPlatform.routine.add', "Add"), () => this.addSkill({ kind: 'named', name: skill.name })],
-				[localize('actionPlatform.routine.editCopy', "Edit a Copy"), () => this.openWriter({ name: `${skill.name}-copy`, description: skill.description, body: skill.body })],
-			]);
-		}
-
-		append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.installedHint', "Installed on this machine. Edit a Copy leaves the original untouched.");
-	}
-
-	private renderByName(body: HTMLElement, store: DisposableStore): void {
-		const row = append(body, $('.ap-rt-search'));
-		const input = append(row, $('input.ap-rt-mono')) as HTMLInputElement;
-
-		input.value = this.nameInput;
-		input.placeholder = 'plugin:skill';
-		input.setAttribute('aria-label', localize('actionPlatform.routine.skillNameLabel', "Skill name or plugin:skill"));
-		store.add(addDisposableListener(input, EventType.INPUT, () => this.nameInput = input.value));
-		button(row, '.ap-rt-btn', localize('actionPlatform.routine.add', "Add"), store, () => {
-			const value = this.nameInput.trim();
-
-			if (/^[a-z0-9][a-z0-9:_-]*$/i.test(value)) {
-				this.nameInput = '';
-				this.addSkill({ kind: 'named', name: value });
-			}
-		});
-		append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.byNameHint', "Not installed? The run continues with the prompt.");
-	}
-
-	private renderWrite(body: HTMLElement, store: DisposableStore): void {
-		const write = this.write;
-		const top = append(body, $('.ap-rt-row-fields'));
-		const name = append(this.field(top, localize('actionPlatform.routine.writeName', "Skill name")), $('input.ap-rt-mono')) as HTMLInputElement;
-		const description = append(this.field(top, localize('actionPlatform.routine.writeDescription', "When to use it (description)")), $('input')) as HTMLInputElement;
-		const instructions = append(this.field(body, localize('actionPlatform.routine.writeBody', "Instructions (Markdown, the body of SKILL.md)")), $('textarea.ap-rt-mono')) as HTMLTextAreaElement;
-
-		name.value = write.name;
-		description.value = write.description;
-		instructions.rows = 9;
-		instructions.value = write.body;
-		store.add(addDisposableListener(name, EventType.INPUT, () => write.name = name.value));
-		store.add(addDisposableListener(description, EventType.INPUT, () => write.description = description.value));
-		store.add(addDisposableListener(instructions, EventType.INPUT, () => write.body = instructions.value));
-
-		const saveRow = append(body, $('label.ap-rt-check'));
-		const save = append(saveRow, $('input')) as HTMLInputElement;
-
-		save.type = 'checkbox';
-		save.checked = write.save;
-		store.add(addDisposableListener(save, EventType.CHANGE, () => write.save = save.checked));
-		append(saveRow, $('span')).textContent = localize('actionPlatform.routine.saveLibrary', "Save to my skills library");
-
-		const error = append(body, $('.ap-rt-error'));
-
-		error.setAttribute('role', 'alert');
-		button(body, '.ap-rt-btn', localize('actionPlatform.routine.addSkill', "Add Skill to Routine"), store, () => this.run(async () => {
-			const skill = { name: write.name.trim(), description: write.description.trim(), body: write.body.trim() };
-
-			if (!/^[a-z0-9][a-z0-9:_-]*$/i.test(skill.name) || !skill.body) {
-				error.textContent = localize('actionPlatform.routine.writeInvalid', "Give the skill a name without spaces and write its instructions.");
-
-				return;
-			}
-
-			if (write.save) {
-				await this.routines.saveSkill(skill);
-			}
-
-			this.addSkill({ kind: 'inline', ...skill });
-		}));
-		append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.writeHint', "Each run gives the agent these instructions with the task, and it follows them first.");
 	}
 }
 
