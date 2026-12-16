@@ -7,7 +7,7 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 ## [1.150.0-action.17]
 
 ### Fixed
-- The Routines editor no longer leaves large gaps between fields, the title no longer overlaps its subtitle, sidebar rows keep their action button on the same line and every button uses the editor font.
+- The Routines editor no longer leaves large gaps between fields, the title no longer overlaps its subtitle, sidebar rows keep their action button on the same line and every button, input and select uses the Action Platform font (Geist, Inter) with Geist Mono for code and a 11, 12 and 13 px type scale.
 
 ## [1.150.0-action.16]
 
