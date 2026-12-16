@@ -4,10 +4,15 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.11]
+
+### Fixed
+- The window opens again. action.10 registered a second `actionPlatform.tasks.stopAll` command, which aborted the workbench startup and left the window blank.
+
 ## [1.150.0-action.10]
 
 ### Added
-- Autonomy levels (`actionPlatform.tasks.autonomy`: ask, safe, full) that decide which stages wait for approval, a task time budget, stuck detection that blocks a lane after the same failure three times, and a Stop All Running Tasks command.
+- Autonomy levels (`actionPlatform.tasks.autonomy`: ask, safe, full) that decide which stages wait for approval, a task time budget and stuck detection that blocks a lane after the same failure three times.
 - Audit pipeline: the agent reads without changing files, the report is posted on the issue, one issue is opened per finding in the affected repository and the audit issue is closed. The pipeline cards gain Audit and Let the agent choose, where the agent plans the pipeline from a closed catalog.
 - Triggers: open issues with a configured label and scheduled audits create tasks without a click (`actionPlatform.triggers.*`, off by default, never fully autonomous).
 - An audit is done only with a report and a valid findings line; optional auto-save of the context notes an agent proposes (`actionPlatform.tasks.autoSaveContext`).
