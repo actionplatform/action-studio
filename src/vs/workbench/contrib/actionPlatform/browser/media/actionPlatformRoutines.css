@@ -83,30 +83,9 @@
 	gap: 2px;
 }
 
-.ap-rt .ap-rt-row {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	text-align: left;
-	border: 0;
-	background: transparent;
-	color: var(--vscode-foreground);
-	padding: 8px 10px;
-	border-radius: 4px;
-	cursor: pointer;
-}
-
-.ap-rt .ap-rt-row:hover {
-	background: var(--vscode-list-hoverBackground);
-}
-
-.ap-rt .ap-rt-row.selected {
-	background: var(--vscode-list-activeSelectionBackground);
-	color: var(--vscode-list-activeSelectionForeground);
-}
-
 .ap-rt .ap-rt-row-head,
 .ap-rt .ap-rt-title {
+	justify-content: flex-start;
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -323,7 +302,19 @@
 }
 
 .ap-rt .ap-rt-field {
+	flex: 0 0 auto;
+}
+
+.ap-rt .ap-rt-row-fields .ap-rt-field {
 	flex: 1 1 200px;
+}
+
+.ap-rt button,
+.ap-rt input,
+.ap-rt select,
+.ap-rt textarea {
+	font-family: inherit;
+	font-size: inherit;
 }
 
 .ap-rt .ap-rt-form input:not([type='checkbox']),
@@ -571,7 +562,15 @@
 }
 
 .ap-rt .ap-rt-form-head {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 	margin-bottom: 18px;
+}
+
+.ap-rt .ap-rt-form-head .ap-rt-sub {
+	margin-top: 0;
+	flex: none;
 }
 
 .ap-rt .ap-rt-grid {
