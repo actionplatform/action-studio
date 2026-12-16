@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.12]
+
+### Changed
+- Faster startup: the Node.js compile cache is generated in the release builds, and the built-in Copilot Chat extension is no longer bundled, which saves about 40 MB and its startup activation.
+- The Tasks view coalesces task changes into one refresh every 100 ms instead of one per event.
+
 ## [1.150.0-action.11]
 
 ### Fixed
