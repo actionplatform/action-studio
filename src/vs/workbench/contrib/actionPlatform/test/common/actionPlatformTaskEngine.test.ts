@@ -48,6 +48,7 @@ interface IScenario {
 	readonly initiative?: IEnginePorts['initiative'];
 	readonly pullRequestStates?: IEnginePullRequestState[];
 	readonly maxRetries?: number;
+	readonly ciRunFailures?: number;
 	readonly headMessage?: { readonly text: string; readonly amended: string[] };
 }
 
@@ -66,6 +67,7 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 	const tests = [...(scenario.tests ?? [0])];
 	const ci = [...(scenario.ci ?? ['success'])];
 	const ciRuns = new Map<string, IActionPlatformPipelineRun[]>();
+	let ciRunFailuresLeft = scenario.ciRunFailures ?? 0;
 	let ciNumber = 0;
 	const worktrees: string[] = [];
 	const agentRun: IEngineAgentRun = { isError: false, stopped: false, timedOut: false, resultText: 'Done', transcript: '```context-updates\n[{"kind":"add","title":"Health","body":"src/health.ts","tags":[]}]\n```', sessionId: 's', usage: { inputTokens: 10, outputTokens: 5 }, lastLines: [] };
@@ -113,7 +115,13 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 
 				return { number: 7, url: 'https://git/pr/7', draft: true };
 			},
-			ciRuns: async (_task, appId, branch) => scenario.ciConfigured === false ? [] : ciRuns.get(appId) ?? [{ job: 'ci', number: 1, status: 'success', branch, sha: 'sha0' }],
+			ciRuns: async (_task, appId, branch) => {
+				if (ciRunFailuresLeft-- > 0) {
+					throw Object.assign(new Error('HTTP 500'), { status: 500 });
+				}
+
+				return scenario.ciConfigured === false ? [] : ciRuns.get(appId) ?? [{ job: 'ci', number: 1, status: 'success', branch, sha: 'sha0' }];
+			},
 			ciConfigured: scenario.ciConfigured === undefined ? undefined : async () => scenario.ciConfigured,
 			ciPrompt: async (_task, _appId, run) => `fix run ${run}`,
 			contextNotes: async () => [{ id: 'n', title: 'Note', body: 'Body' }],
@@ -543,6 +551,15 @@ suite('ActionPlatform task engine', () => {
 		h.engine.dispose();
 
 		assert.deepStrictEqual([laneSummary(h.task)[0].status, laneSummary(h.task)[0].attempt, h.calls.filter(call => call.startsWith('push')).length, h.calls.filter(call => call.startsWith('agent')), h.task.apps[0].ci], ['done', 1, 2, ['agent api', 'agent api resume'], { runNumber: 2, status: 'success' }]);
+	});
+
+	test('CI keeps polling through platform errors instead of asking the agent', async () => {
+		const h = harness(makeTask(), { ciRunFailures: 5 });
+
+		await h.engine.runLane('T-1', 'api', CancellationToken.None);
+		h.engine.dispose();
+
+		assert.deepStrictEqual([laneSummary(h.task)[0].status, laneSummary(h.task)[0].attempt, h.calls.filter(call => call.startsWith('agent')).length], ['done', 0, 1]);
 	});
 
 	test('a pull request merged while CI waits moves the lane to merged without CI or review', async () => {

@@ -266,6 +266,7 @@ const COMMAND_TOOLS = new Set(['bash', 'shell', 'run_shell_command', 'command_ex
 const NETWORK_TOOLS = new Set(['webfetch', 'websearch', 'web_fetch', 'google_web_search', 'fetch']);
 const MCP_WRITE = /(^|_)(create|add|edit|remove|delete|set|push|merge|open|deploy|release|rollback|commit|start|sync|apply|install|invite|grant|revoke|retry|run|cancel|record|decide|configure|move|import|publish|fix|update|init|issue|checkout|protect|change|adopt|scan|link|leave|offboard|assign|send|write|migrate)(_|$)/;
 const SAFE_COMMANDS = /^(ls|pwd|cat|head|tail|wc|grep|rg|find|echo|which|sed -n|awk|sort|uniq|diff|tree|file|stat|true|test)\b/;
+const GITHUB_CLI = /^gh\s/;
 const GIT_LOCAL = /^git\s+(add|commit|status|diff|log|show|rev-parse|branch\s+--show-current|ls-files|restore|stash\s+list|blame)\b/;
 const TEST_COMMANDS = /^((npm|pnpm|yarn|bun)\s+(run\s+)?(test|lint|typecheck|check)\b|npx\s+(vitest|jest|mocha|tsc|eslint)\b|pytest\b|python3?\s+-m\s+(pytest|unittest)\b|go\s+(test|vet|build)\b|cargo\s+(test|check|build|clippy)\b|make\s+(test|check|lint)\b|\.?\/?scripts\/test|uv\s+run\s+pytest\b|poetry\s+run\s+pytest\b|dotnet\s+test\b|mvn\s+(-q\s+)?test\b|gradle\s+test\b|\.\/gradlew\s+test\b|ruff\b|mypy\b)/;
 const OUT_COMMANDS: [RegExp, string][] = [
@@ -275,7 +276,7 @@ const OUT_COMMANDS: [RegExp, string][] = [
 	[/\b(curl|wget|ssh|scp|nc|telnet)\b/, 'network access'],
 	[/\b(npm|pnpm|yarn|bun)\s+(install|add|i|update|upgrade)\b|\bpip3?\s+install\b|\bpoetry\s+add\b|\buv\s+(add|pip\s+install)\b|\bbrew\s+install\b|\bcargo\s+(add|install)\b|\bgo\s+(get|install)\b/, 'package install'],
 	[/\bsudo\b/, 'sudo'],
-	[/\bgh\s+|\bglab\s+/, 'code host CLI'],
+	[/\bglab\s+/, 'code host CLI'],
 	[/\baction-platform\s+/, 'platform CLI'],
 ];
 
@@ -340,7 +341,7 @@ function evaluateCommand(command: string, worktree: string, policy: PermissionPo
 
 		const isTest = TEST_COMMANDS.test(segment) || (!!testCommand?.length && segment.startsWith(testCommand.join(' ')));
 
-		if (isTest || GIT_LOCAL.test(segment)) {
+		if (isTest || GIT_LOCAL.test(segment) || GITHUB_CLI.test(segment)) {
 			continue;
 		}
 
@@ -391,7 +392,7 @@ export function evaluatePolicy(call: IToolCall, worktree: string, policy: Permis
 }
 
 export function claudeAllowedTools(policy: PermissionPolicy, testCommand: readonly string[] | undefined): string[] {
-	const tools = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git ls-remote:*)', 'Bash(git rev-parse:*)', 'Bash(git remote:*)', 'Skill'];
+	const tools = ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git ls-remote:*)', 'Bash(git rev-parse:*)', 'Bash(git remote:*)', 'Bash(gh:*)', 'Skill'];
 
 	if (testCommand?.length) {
 		tools.push(`Bash(${testCommand.join(' ')}:*)`);
@@ -404,4 +405,4 @@ export function claudeAllowedTools(policy: PermissionPolicy, testCommand: readon
 	return tools;
 }
 
-export const CLAUDE_DISALLOWED_TOOLS = ['Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git rebase:*)', 'Bash(git worktree:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(sudo:*)', 'Bash(gh:*)', 'WebFetch', 'WebSearch'];
+export const CLAUDE_DISALLOWED_TOOLS = ['Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git rebase:*)', 'Bash(git worktree:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(sudo:*)', 'WebFetch', 'WebSearch'];

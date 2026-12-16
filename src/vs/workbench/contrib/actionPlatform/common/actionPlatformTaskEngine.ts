@@ -41,6 +41,7 @@ function agentFailureMessage(resultText: string, lastLines: readonly string[], d
 }
 
 const NO_CHANGES_MARKER = /NO_CHANGES_NEEDED:.*/;
+const CI_POLL_FAILURE_LIMIT = 10;
 const NEEDS_USER_MARKER = /^\s*`?NEEDS_USER:[ \t]*(?<reason>[^`\n]*)/gm;
 
 function preflightSection(issueNumber: number): string {
@@ -1730,6 +1731,8 @@ export class TaskEngine {
 		let head = lane.stages?.filter(record => record.stage === LaneStage.Push && record.status === 'done').pop()?.output;
 		const configured = await this.ports.platform.ciConfigured?.(this.task(taskId), appId).catch(() => undefined);
 
+		let pollFailures = 0;
+
 		while (!token.isCancellationRequested) {
 			const { next, facts } = await this.reconcile(taskId, appId, LaneStage.Ci);
 
@@ -1743,7 +1746,22 @@ export class TaskEngine {
 			}
 
 			const task = this.task(taskId);
-			const runs = await this.platformCall(() => this.ports.platform.ciRuns(task, appId, lane.branch!));
+			let runs: readonly IActionPlatformPipelineRun[];
+
+			try {
+				runs = await this.platformCall(() => this.ports.platform.ciRuns(task, appId, lane.branch!));
+				pollFailures = 0;
+			} catch (err) {
+				if (!(err instanceof TaskEngineError) || err.kind !== 'platform' || ++pollFailures > CI_POLL_FAILURE_LIMIT) {
+					throw err;
+				}
+
+				this.ports.event?.(taskId, appId, 'reconcile', `Could not read the CI runs (${err.message}). Trying again in ${interval / 1000} s.`);
+				await this.ports.sleep(interval, token);
+
+				continue;
+			}
+
 			const candidates = head ? runs.filter(run => !run.sha || run.sha === head) : runs;
 			const run = latestRunFor(candidates, lane.branch);
 			const state = ciStateOf(run);
