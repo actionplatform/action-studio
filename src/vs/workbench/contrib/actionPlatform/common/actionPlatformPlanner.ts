@@ -10,6 +10,7 @@ export const PLANNABLE_PRESETS: readonly PipelinePreset[] = ['full', 'testReleas
 export const AUDIT_FINDINGS_MARKER = 'AUDIT_FINDINGS:';
 
 const MAX_FINDINGS = 20;
+const MIN_REPORT_LENGTH = 40;
 
 export interface ITaskPlan {
 	readonly preset: PipelinePreset;
@@ -104,6 +105,36 @@ export function auditReport(output: string): string {
 	const marker = output.lastIndexOf(AUDIT_FINDINGS_MARKER);
 
 	return (marker < 0 ? output : output.slice(0, marker)).trim();
+}
+
+/**
+ * What an audit still lacks before the engine accepts it as done.
+ */
+export function auditProblems(output: string): string[] {
+	const problems: string[] = [];
+
+	if (auditReport(output).length < MIN_REPORT_LENGTH) {
+		problems.push('The audit has no report: write it as your final message, before the AUDIT_FINDINGS line.');
+	}
+
+	const marker = output.lastIndexOf(AUDIT_FINDINGS_MARKER);
+	const rest = marker < 0 ? '' : output.slice(marker + AUDIT_FINDINGS_MARKER.length);
+
+	if (marker < 0) {
+		problems.push(`The ${AUDIT_FINDINGS_MARKER} line is missing: add it with a JSON array, [] when there is nothing to open.`);
+	} else if (!/^\s*\[[\s\S]*\]/.test(rest) || !isJsonArray(rest.slice(rest.indexOf('['), rest.lastIndexOf(']') + 1))) {
+		problems.push(`The ${AUDIT_FINDINGS_MARKER} line does not hold a valid JSON array.`);
+	}
+
+	return problems;
+}
+
+function isJsonArray(text: string): boolean {
+	try {
+		return Array.isArray(JSON.parse(text));
+	} catch {
+		return false;
+	}
 }
 
 export function auditComment(report: string, opened: readonly string[], limit: number): string {

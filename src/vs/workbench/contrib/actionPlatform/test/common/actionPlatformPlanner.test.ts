@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { auditComment, auditReport, parseAuditFindings, parsePlan } from '../../common/actionPlatformPlanner.js';
+import { auditComment, auditProblems, auditReport, parseAuditFindings, parsePlan } from '../../common/actionPlatformPlanner.js';
 
 suite('ActionPlatform planner', () => {
 
@@ -29,6 +29,18 @@ suite('ActionPlatform planner', () => {
 			parseAuditFindings('AUDIT_FINDINGS: [broken'),
 			parseAuditFindings(`AUDIT_FINDINGS: ${many}`).length,
 		], [[['A', 'high'], ['B', 'medium']], [], [], 20]);
+	});
+
+	test('an audit is done only with a report and a valid findings line', () => {
+		const report = 'Scope: the whole api. Method: read the code. Result: two problems.';
+
+		assert.deepStrictEqual([
+			auditProblems(`${report}\nAUDIT_FINDINGS: []`),
+			auditProblems('Short\nAUDIT_FINDINGS: []').length,
+			auditProblems(report).length,
+			auditProblems(`${report}\nAUDIT_FINDINGS: [oops`).length,
+			auditProblems('x').length,
+		], [[], 1, 1, 1, 2]);
 	});
 
 	test('the report drops the findings line and the comment lists what was opened', () => {

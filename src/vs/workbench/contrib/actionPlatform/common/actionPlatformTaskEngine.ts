@@ -7,7 +7,7 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { IWorktreeEntry } from '../../../../platform/actionPlatformRequest/common/actionPlatformGit.js';
 import { IAgentUsage, IToolCall } from './actionPlatformAgents.js';
-import { auditComment, auditReport, auditSection, ITaskPlan, parseAuditFindings } from './actionPlatformPlanner.js';
+import { auditComment, auditProblems, auditReport, auditSection, ITaskPlan, parseAuditFindings } from './actionPlatformPlanner.js';
 import { validAskStages } from './actionPlatformNewTaskPipeline.js';
 import { autonomyGates, isRepeatedFailure, taskElapsedMinutes } from './actionPlatformAutonomy.js';
 import { buildBriefing, estimateTokens, IBriefingNote, memorySection, parseContextUpdates } from './actionPlatformBriefing.js';
@@ -1554,6 +1554,12 @@ export class TaskEngine {
 		const agentOutput = lane.stages?.filter(record => record.stage === LaneStage.Agent && record.output).pop()?.output ?? '';
 
 		if (this.isAudit(taskId)) {
+			const missing = auditProblems(agentOutput);
+
+			if (missing.length) {
+				return this.retryAudit(taskId, appId, missing, token);
+			}
+
 			await this.record(taskId, appId, LaneStage.Commit, { output: 'Audit finished' });
 			await this.finishAudit(taskId, appId, app.repo, agentOutput);
 
@@ -1595,6 +1601,21 @@ export class TaskEngine {
 		if (clean !== message) {
 			await this.gitCall(() => amendHead(path, clean));
 		}
+	}
+
+	private async retryAudit(taskId: string, appId: string, problems: readonly string[], token: CancellationToken): Promise<LaneStage> {
+		const max = this.ports.defaults().maxRetries;
+
+		if (this.lane(taskId, appId).attempt >= max) {
+			throw new TaskEngineError('agent', `The audit is still incomplete after ${max} automatic retries: ${problems.join(' ')}`, true);
+		}
+
+		await this.setLane(taskId, appId, current => ({ ...current, attempt: current.attempt + 1 }));
+		await this.record(taskId, appId, LaneStage.Agent, { status: 'running' });
+		await this.agentStage(taskId, appId, `The audit is not complete yet. ${problems.join(' ')} Do not change any file.`, token);
+		await this.record(taskId, appId, LaneStage.Agent, { status: 'done' });
+
+		return LaneStage.Commit;
 	}
 
 	private async retryOrBlockCommit(taskId: string, appId: string, problems: string[], token: CancellationToken): Promise<LaneStage> {

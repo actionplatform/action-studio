@@ -27,6 +27,7 @@ export const enum ActionPlatformTaskSettings {
 	TokenBudget = 'actionPlatform.tasks.tokenBudget',
 	MinuteBudget = 'actionPlatform.tasks.minuteBudget',
 	Autonomy = 'actionPlatform.tasks.autonomy',
+	AutoSaveContext = 'actionPlatform.tasks.autoSaveContext',
 	TriggerIssueLabel = 'actionPlatform.triggers.issueLabel',
 	TriggerIssuePreset = 'actionPlatform.triggers.issuePreset',
 	TriggerAutonomy = 'actionPlatform.triggers.autonomy',
@@ -70,6 +71,7 @@ export interface ITaskDefaults {
 	readonly tokenBudget: number;
 	readonly minuteBudget: number;
 	readonly autonomy: AutonomyLevel;
+	readonly autoSaveContext: boolean;
 	readonly permissionPolicy: PermissionPolicy;
 	readonly timeoutMinutes: number;
 	readonly briefingTokenBudget: number;
@@ -98,6 +100,7 @@ export const RECOMMENDED_SETTINGS: Readonly<Record<ActionPlatformTaskSettings, u
 	[ActionPlatformTaskSettings.TokenBudget]: 0,
 	[ActionPlatformTaskSettings.MinuteBudget]: 0,
 	[ActionPlatformTaskSettings.Autonomy]: 'full',
+	[ActionPlatformTaskSettings.AutoSaveContext]: false,
 	[ActionPlatformTaskSettings.TriggerIssueLabel]: '',
 	[ActionPlatformTaskSettings.TriggerIssuePreset]: 'auto',
 	[ActionPlatformTaskSettings.TriggerAutonomy]: 'safe',
@@ -199,6 +202,7 @@ export function resolveDefaults(read: SettingsReader, clis: readonly ICliDetecti
 		tokenBudget: asNumber(read(ActionPlatformTaskSettings.TokenBudget), 0, 0, 1_000_000_000),
 		minuteBudget: asNumber(read(ActionPlatformTaskSettings.MinuteBudget), 0, 0, 10_080),
 		autonomy: normalizeAutonomy(read(ActionPlatformTaskSettings.Autonomy)),
+		autoSaveContext: read(ActionPlatformTaskSettings.AutoSaveContext) === true,
 		permissionPolicy: autonomous ? 'allowAll' : policy === 'strict' || policy === 'allowAll' ? policy : 'recommended',
 		timeoutMinutes: asNumber(read(ActionPlatformTaskSettings.TimeoutMinutes), 60, 1, 24 * 60),
 		briefingTokenBudget: asNumber(read(ActionPlatformTaskSettings.BriefingTokenBudget), 12000, 500, 200000),
