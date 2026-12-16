@@ -548,7 +548,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 		if (draft.skills.length) {
 			this.chips(section, store, draft.skills.map(skill => ({
-				label: `${skill.name}${skill.kind === 'inline' ? localize('actionPlatform.routine.ownSkill', " (own)") : ''}  ✕`,
+				label: `${skill.name}${skill.kind === 'inline' ? localize('actionPlatform.routine.ownSkill', " (own)") : ''}  \u00d7`,
 				selected: true,
 				run: () => {
 					draft.skills = draft.skills.filter(existing => existing.name !== skill.name);
@@ -624,7 +624,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 		const search = async () => {
 			this.hubQuery = input.value;
-			this.hubBusy = localize('actionPlatform.routine.hubSearching', "Searching…");
+			this.hubBusy = localize('actionPlatform.routine.hubSearching', "Searching...");
 			this.hubError = undefined;
 			this.render();
 
@@ -665,7 +665,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		for (const item of this.hubItems ?? []) {
 			this.skillRow(body, item.version ? `${item.slug} v${item.version}` : item.slug, item.description, store, [
 				[localize('actionPlatform.routine.install', "Install and Add"), () => this.run(async () => {
-					this.hubBusy = localize('actionPlatform.routine.hubInstalling', "Installing {0}…", item.slug);
+					this.hubBusy = localize('actionPlatform.routine.hubInstalling', "Installing {0}...", item.slug);
 					this.render();
 
 					try {
@@ -685,7 +685,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 	private renderInstalled(body: HTMLElement, store: DisposableStore): void {
 		if (!this.installed) {
-			append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.loading', "Loading…");
+			append(body, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.loading', "Loading...");
 			this.routines.installedSkills().then(skills => {
 				this.installed = skills;
 				this.render();

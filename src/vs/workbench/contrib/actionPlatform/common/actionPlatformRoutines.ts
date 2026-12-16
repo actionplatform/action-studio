@@ -314,9 +314,9 @@ export function parseHubSearch(output: string): IHubItem[] {
 	const items: IHubItem[] = [];
 
 	for (const raw of output.split('\n')) {
-		const line = raw.replace(/[│┃|]/g, '  ').trim();
+		const line = raw.replace(/[\u2502\u2503|]/g, '  ').trim();
 
-		if (!line || /^[─━┏┓┗┛┡┩╭╮╰╯═\-+\s]+$/.test(line) || /^(slug|name|item|id)\b/i.test(line)) {
+		if (!line || /^[\u2500-\u257f\-+\s]+$/.test(line) || /^(slug|name|item|id)\b/i.test(line)) {
 			continue;
 		}
 
