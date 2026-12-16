@@ -7,7 +7,7 @@ import './media/actionPlatformTasks.css';
 import './media/actionPlatformMissionControl.css';
 import './media/actionPlatformTaskDetails.css';
 import './media/actionPlatformInitiatives.css';
-import { $, addDisposableListener, append, clearNode, Dimension, EventType, getActiveElement, getWindow, isHTMLElement } from '../../../../base/browser/dom.js';
+import { $, addDisposableListener, append, clearNode, Dimension, EventType, getActiveElement, isHTMLElement } from '../../../../base/browser/dom.js';
 import { renderIcon } from '../../../../base/browser/ui/iconLabel/iconLabels.js';
 import { IAction, toAction } from '../../../../base/common/actions.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
@@ -71,16 +71,18 @@ import {
 	retryInfo,
 	shortenPath,
 	splitContextUpdates,
-	StepState,
 } from '../common/actionPlatformMissionControl.js';
 import { initiativeLaneGraph, taskLaneRelations } from '../common/actionPlatformInitiatives.js';
 import { initiativeSiblingLanes, ITask, ITaskApp, LANE_STAGES, laneDependencyState, LaneStage, LaneStatus, readyToSend, TaskState } from '../common/actionPlatformTasks.js';
 import { IActionPlatformContextUpdates } from './actionPlatformContextUpdates.js';
 import { renderErrorAlert } from './actionPlatformErrorAlert.js';
+import { renderResultSummary, renderTaskFacts, renderTaskInstructions } from './actionPlatformTaskDetailHeader.js';
+import { renderLaneCells, renderLaneTableHead } from './actionPlatformTaskDetailApps.js';
+import { stepStateLabel, TaskDetailPipeline } from './actionPlatformTaskDetailPipeline.js';
 import { IActionPlatformEventBus } from './actionPlatformEventBus.js';
 import { renderLaneGraph } from './actionPlatformInitiativeParts.js';
 import { IActionPlatformInitiativesService } from './actionPlatformInitiativesService.js';
-import { button, formatElapsed, formatTokens, laneElapsed, laneStatusClass, laneStatusLabel, laneUsageLabel, stageLabel } from './actionPlatformMissionControlParts.js';
+import { button, formatElapsed, laneElapsed, laneStatusClass, laneStatusLabel, laneUsageLabel, stageLabel } from './actionPlatformMissionControlParts.js';
 import { IActionPlatformAgentDetection } from './actionPlatformQuickSetup.js';
 import { IActionPlatformBackend } from './actionPlatformBackendService.js';
 import { IActionPlatformService } from './actionPlatformService.js';
@@ -179,32 +181,6 @@ function metricTooltip(metric: MetricKey, count: number): string {
 		case 'review': return localize('actionPlatform.mc.reviewTip', "{0} apps ready for review. Click to filter.", count);
 		case 'blocked': return localize('actionPlatform.mc.blockedTip', "{0} apps blocked or stopped. Click to filter.", count);
 		case 'failed': return localize('actionPlatform.mc.failedTip', "{0} apps that failed. Click to filter.", count);
-	}
-}
-
-function stepStateLabel(state: StepState): string {
-	switch (state) {
-		case 'done': return localize('actionPlatform.mc.step.done', "Completed");
-		case 'running': return localize('actionPlatform.mc.step.running', "Running");
-		case 'failed': return localize('actionPlatform.mc.step.failed', "Failed");
-		case 'blocked': return localize('actionPlatform.mc.step.blocked', "Blocked");
-		case 'waiting': return localize('actionPlatform.mc.step.waiting', "Waiting for you");
-		case 'pending': return localize('actionPlatform.mc.step.pending', "Pending");
-		case 'skipped': return localize('actionPlatform.mc.step.skipped', "Skipped");
-		case 'partial': return localize('actionPlatform.mc.step.partial', "Partially completed");
-	}
-}
-
-function stepIcon(state: StepState): ThemeIcon | undefined {
-	switch (state) {
-		case 'done': return Codicon.check;
-		case 'running': return ThemeIcon.modify(Codicon.loading, 'spin');
-		case 'failed': return Codicon.close;
-		case 'blocked': return Codicon.circleSlash;
-		case 'waiting': return Codicon.bell;
-		case 'skipped': return Codicon.dash;
-		case 'partial': return Codicon.ellipsis;
-		default: return undefined;
 	}
 }
 
@@ -355,7 +331,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 	private metricFilter: MetricKey | undefined;
 	private stageFilter: LaneStage | undefined;
 	private readonly expanded = new Map<string, boolean>();
-	private descriptionExpanded = false;
+	private readonly instructions = { open: true, expanded: false };
 	private roundsOpen = false;
 	private readonly openRounds = new Set<number>();
 	private sendingChanges = false;
@@ -453,7 +429,8 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			this.stageFilter = undefined;
 			this.expanded.clear();
 			this.liveClearedAt.clear();
-			this.descriptionExpanded = false;
+			this.instructions.open = true;
+			this.instructions.expanded = false;
 			this.roundsOpen = false;
 			this.openRounds.clear();
 			this.following = true;
@@ -666,6 +643,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 				this.renderStatePanel(this.main, task, store);
 			}
 
+			renderTaskInstructions(this.main, task, this.instructions, () => this.render(), this.markdownRenderer, this.clipboardService, store);
 			this.renderMetrics(this.main, task, store);
 			this.renderPipeline(this.main, task, store);
 			this.renderInitiative(this.main, task, store);
@@ -703,7 +681,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		const titleRow = append(titles, $('.ap-td-title-row'));
 		const tone = taskStateTone(task.state);
 
-		append(titleRow, $('h1')).textContent = task.title;
+		append(titleRow, $('h1')).textContent = localize('actionPlatform.td.title', "{0} {1}", task.id, task.title);
 		append(titleRow, $(`span.ap-t-status.${tone || 'neutral'}`)).textContent = stateLabel(task.state);
 
 		const initiative = task.initiativeId ? this.initiatives.get(task.initiativeId) : undefined;
@@ -717,52 +695,10 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			chip.dataset.focusKey = 'initiative';
 		}
 
-		const sub = append(titles, $('.ap-td-sub'));
+		renderTaskFacts(titles, task, store, this.openerService);
 
-		append(sub, $('span.ap-t-mono')).textContent = task.id;
-		iconButton(sub, '.ap-td-btn.icon.compact', Codicon.copy, localize('actionPlatform.mc.copyTaskId', "Copy Task ID"), store, () => this.clipboardService.writeText(task.id), false);
-
-		if (task.apps.length) {
-			append(sub, $('span.ap-td-sep')).textContent = '/';
-			append(sub, $('span.ap-td-crumb')).textContent = task.apps.length > 2 ? localize('actionPlatform.mc.crumbApps', "{0} apps", task.apps.length) : task.apps.map(lane => lane.appName).join(', ');
-		}
-
-		if (task.issue) {
-			const issue = task.issue;
-
-			append(sub, $('span.ap-td-sep')).textContent = '/';
-
-			const link = append(sub, $('a.ap-td-link'));
-
-			link.textContent = localize('actionPlatform.mc.issueCrumb', "Issue #{0}", issue.number);
-			link.setAttribute('href', issue.url);
-			link.title = localize('actionPlatform.mc.openIssue', "Open Issue");
-			store.add(addDisposableListener(link, EventType.CLICK, e => {
-				e.preventDefault();
-				this.openerService.open(URI.parse(issue.url));
-			}));
-		} else if (task.createIssue === false) {
-			append(sub, $('span.ap-td-sep')).textContent = '/';
-			append(sub, $('span')).textContent = localize('actionPlatform.mc.noIssue', "No issue");
-		}
-
-		if (task.description.trim() && task.state !== TaskState.Draft) {
-			const description = append(titles, $(`.ap-td-desc${this.descriptionExpanded ? '.expanded' : ''}`));
-
-			const rendered = store.add(this.markdownRenderer.render(new MarkdownString(task.description)));
-
-			rendered.element.classList.add('ap-td-markdown');
-			description.appendChild(rendered.element);
-
-			if (task.description.length > 160 || task.description.includes('\n')) {
-				const toggle = button(titles, '.ap-td-link-button', this.descriptionExpanded ? localize('actionPlatform.mc.showLess', "Show Less") : localize('actionPlatform.mc.showMore', "Show More"), store, () => {
-					this.descriptionExpanded = !this.descriptionExpanded;
-					this.render();
-				});
-
-				toggle.dataset.focusKey = 'description';
-				toggle.setAttribute('aria-expanded', String(this.descriptionExpanded));
-			}
+		if (task.state !== TaskState.Draft) {
+			renderResultSummary(titles, task);
 		}
 
 		const actions = append(header, $('.ap-td-actions'));
@@ -938,25 +874,6 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			cell.setAttribute('aria-label', `${metricLabel(metric)}: ${value}`);
 			cell.dataset.focusKey = `metric/${metric}`;
 		}
-
-		const usage = append(bar, $('.ap-td-metric.usage'));
-		const tokens = formatTokens(counters.inputTokens + counters.outputTokens);
-
-		append(usage, $('span.ap-td-metric-icon')).appendChild(renderIcon(Codicon.dashboard));
-
-		const usageText = append(usage, $('span.ap-td-metric-text'));
-
-		append(usageText, $('span.ap-td-metric-value')).textContent = tokens;
-		append(usageText, $('span.ap-td-metric-label')).textContent = localize('actionPlatform.mc.tokensLabel', "tokens");
-		usage.title = [
-			localize('actionPlatform.mc.usageAcross', "Usage across {0} worktrees", counters.worktrees),
-			localize('actionPlatform.mc.usageInput', "Input (not cached): {0}", counters.inputTokens.toLocaleString()),
-			localize('actionPlatform.mc.usageOutput', "Output: {0}", counters.outputTokens.toLocaleString()),
-			counters.cacheReadTokens || counters.cacheCreationTokens ? localize('actionPlatform.mc.usageCache', "Cache read: {0} \u00b7 Cache write: {1}", counters.cacheReadTokens.toLocaleString(), counters.cacheCreationTokens.toLocaleString()) : undefined,
-			counters.requests ? localize('actionPlatform.mc.usageRequests', "Requests: {0}", counters.requests) : undefined,
-			counters.cost ? localize('actionPlatform.mc.usageCost', "Estimated cost: ~${0}", counters.cost.toFixed(2)) : undefined,
-		].filter(Boolean).join('\n');
-		usage.setAttribute('aria-label', usage.title);
 	}
 
 	private renderPipeline(container: HTMLElement, task: ITask, store: DisposableStore): void {
@@ -1036,72 +953,19 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		}
 	}
 
-	private stepperScroll = 0;
-	private liveStepper: HTMLElement | undefined;
-
-	private restoreStepperScroll(): void {
-		const restore = () => {
-			if (this.liveStepper) {
-				this.liveStepper.scrollLeft = this.stepperScroll;
-			}
-		};
-
-		restore();
-
-		if (this.liveStepper) {
-			getWindow(this.liveStepper).requestAnimationFrame(restore);
-		}
-	}
-
 	private renderRound(container: HTMLElement, apps: readonly ITaskApp[], many: boolean, roundIndex: number, closed: boolean, store: DisposableStore): void {
-		const stepper = append(container, $(`.ap-td-stepper${closed ? '.closed' : ''}`));
-
-		if (!closed) {
-			this.liveStepper = stepper;
-		}
-
-		stepper.setAttribute('role', 'list');
-		stepper.setAttribute('aria-label', localize('actionPlatform.mc.pipeline', "Task pipeline"));
-
-		for (const stage of LANE_STAGES) {
-			const view = aggregateStep(apps, stage);
-			const active = this.stageFilter === stage && !closed;
-			const step = append(stepper, $(`.ap-td-step.${view.state}${active ? '.active' : ''}`));
-			const control = button(step, '.ap-td-step-button', '', store, () => {
+		new TaskDetailPipeline(container, {
+			apps,
+			many,
+			closed,
+			roundIndex,
+			activeStage: closed ? undefined : this.stageFilter,
+			onSelectStage: (stage, active) => {
 				this.stageFilter = active ? undefined : stage;
 				this.inspected = active || !this.selectedApp ? undefined : { appId: this.selectedApp, stage };
-				this.stepperScroll = stepper.scrollLeft;
 				this.render();
-				this.restoreStepperScroll();
-			});
-			const dot = append(control, $('span.ap-td-step-dot'));
-			const icon = stepIcon(view.state);
-			const count = many && view.mixed ? localize('actionPlatform.mc.stepCount', "{0}/{1}", view.done, view.total) : '';
-			const details = [
-				stepStateLabel(view.state),
-				many ? localize('actionPlatform.mc.stepApps', "{0} of {1} apps completed", view.done, view.total) : undefined,
-				view.duration !== undefined ? localize('actionPlatform.mc.stepDuration', "Took {0}", formatElapsed(view.duration)) : undefined,
-				view.at !== undefined ? fromNow(view.at, true, true) : undefined,
-			].filter(Boolean);
-
-			step.setAttribute('role', 'listitem');
-
-			if (icon) {
-				dot.appendChild(renderIcon(icon));
-			}
-
-			append(step, $('span.ap-td-step-line'));
-			append(control, $('span.ap-td-step-name')).textContent = stageLabel(stage);
-
-			if (count) {
-				append(control, $('span.ap-td-step-count')).textContent = count;
-			}
-
-			control.title = `${stageLabel(stage)}: ${details.join(' \u00b7 ')}`;
-			control.setAttribute('aria-label', control.title);
-			control.setAttribute('aria-pressed', String(active));
-			control.dataset.focusKey = `step/${roundIndex}/${stage}`;
-		}
+			},
+		}, store);
 	}
 
 	private isExpanded(task: ITask, lane: ITaskApp): boolean {
@@ -1134,6 +998,8 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 				this.render();
 			}).dataset.focusKey = 'clearFilter';
 		}
+
+		renderLaneTableHead(container);
 
 		const list = append(container, $('.ap-td-lanes'));
 
@@ -1169,25 +1035,19 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			icon.appendChild(renderIcon(context.paused ? Codicon.debugPause : waitingOnLane ? Codicon.clock : laneIcon(lane.status)));
 			append(toggle, $('strong.ap-td-lane-name')).textContent = lane.appName;
 
-			const facts = [
-				`${lane.provider}${lane.model ? ` ${lane.model}` : ''}`,
-				elapsed !== undefined ? formatElapsed(elapsed) : undefined,
-			].filter(Boolean);
+			renderLaneCells(head, lane, elapsed, retry, store, this.openerService);
 
-			append(toggle, $('span.ap-td-lane-facts')).textContent = facts.join(' \u00b7 ');
+			const statusCell = append(head, $('span.ap-td-col.status'));
+			const actionsCell = append(head, $('span.ap-td-col.actions'));
 
 			if (many) {
-				this.renderMiniProgress(head, lane);
+				this.renderMiniProgress(statusCell, lane);
 			}
 
-			if (retry) {
-				append(head, $('span.ap-td-faint')).textContent = localize('actionPlatform.mc.retryOf', "retry {0} of {1}", retry.attempt, retry.max);
-			}
-
-			append(head, $(`span.ap-t-status.${tone || 'neutral'}`)).textContent = status;
+			append(statusCell, $(`span.ap-t-status.${tone || 'neutral'}`)).textContent = status;
 
 			if (lane.status === 'waiting' && lane.blockedReason?.startsWith('Waiting for your approval')) {
-				const approveButton = iconButton(head, '.ap-td-btn.primary.compact', Codicon.check, localize('actionPlatform.mc.approveContinue', "Approve and Continue"), store, async () => {
+				const approveButton = iconButton(actionsCell, '.ap-td-btn.primary.compact', Codicon.check, localize('actionPlatform.mc.approveContinue', "Approve and Continue"), store, async () => {
 					await this.engine.approveGate(task.id, lane.appId);
 					this.renderScheduler.schedule();
 				});
@@ -1196,12 +1056,12 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			}
 
 			if (canRunLaneAction(LaneAction.Retry, lane, context)) {
-				const retryButton = iconButton(head, '.ap-td-btn.compact', Codicon.refresh, localize('actionPlatform.mc.retry', "Retry"), store, () => this.engine.retry([task.id], lane.appId));
+				const retryButton = iconButton(actionsCell, '.ap-td-btn.compact', Codicon.refresh, localize('actionPlatform.mc.retry', "Retry"), store, () => this.engine.retry([task.id], lane.appId));
 
 				retryButton.dataset.focusKey = `retry/${lane.appId}`;
 			}
 
-			const more = iconButton(head, '.ap-td-btn.icon.compact', Codicon.ellipsis, localize('actionPlatform.mc.laneActions', "Actions for {0}", lane.appName), store, () => this.showMenu(more, this.laneActions(task, lane, context)), false);
+			const more = iconButton(actionsCell, '.ap-td-btn.icon.compact', Codicon.ellipsis, localize('actionPlatform.mc.laneActions', "Actions for {0}", lane.appName), store, () => this.showMenu(more, this.laneActions(task, lane, context)), false);
 
 			more.dataset.focusKey = `more/${lane.appId}`;
 
@@ -1332,6 +1192,8 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		const commit = git?.commits[0];
 
 		fact(Codicon.pulse, localize('actionPlatform.mc.currentStage', "Current stage"), stageLabel(lane.stage));
+		fact(Codicon.hubot, localize('actionPlatform.td.agentModel', "Agent"), `${lane.provider}${lane.model ? ` ${lane.model}` : ''}`);
+		fact(Codicon.refresh, localize('actionPlatform.td.retries', "Retries"), lane.attempt > 0 ? String(lane.attempt) : undefined);
 		fact(Codicon.gitBranch, localize('actionPlatform.mc.branch', "Branch"), lane.branch, { copy: true });
 		fact(Codicon.gitPullRequest, localize('actionPlatform.mc.pullRequest', "Pull request"),lane.pullRequest ? `#${lane.pullRequest.number}${lane.pullRequest.draft ? localize('actionPlatform.mc.draftSuffix', " (draft)") : ''}` : undefined, { href: lane.pullRequest?.url });
 		fact(Codicon.gitCommit, localize('actionPlatform.mc.lastCommit', "Last commit"), commit ? `${commit.sha.slice(0, 8)} ${commit.subject}` : undefined);
@@ -1476,12 +1338,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			tone = 'waiting';
 			title = localize('actionPlatform.mc.panelWaiting', "Waiting for you");
 			lines = waiting.map(lane => `${lane.appName}: ${stageLabel(lane.stage)}`);
-		} else if (done) {
-			icon = Codicon.passFilled;
-			tone = 'done';
-			title = localize('actionPlatform.mc.panelDone', "Completed");
-			lines = [];
-		} else if (!active.length) {
+		} else if (done || !active.length) {
 			return;
 		}
 
