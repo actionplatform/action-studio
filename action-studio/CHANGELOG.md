@@ -4,12 +4,17 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.14]
+
+### Fixed
+- The macOS Apple silicon build runs on `macos-latest` again; the `macos-14` runner configuration is not supported for this repository.
+
 ## [1.150.0-action.13]
 
 ### Fixed
 - A lane no longer blocks at the CI stage when the platform returns a transient error while polling: the poll keeps going for up to ten consecutive errors instead of asking the agent to fix it.
 - Agents can run the GitHub CLI (`gh`), so reviews and CI diagnosis can read the pull request.
-- The macOS Apple silicon build uses the `macos-14` runner.
+- The macOS Apple silicon build is published with the other targets in action.14.
 
 ## [1.150.0-action.12]
 
