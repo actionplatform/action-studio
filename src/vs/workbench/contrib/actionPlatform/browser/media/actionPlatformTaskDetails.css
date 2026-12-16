@@ -1548,6 +1548,10 @@
 	display: none;
 }
 
+.action-platform-tasks.ap-td .ap-td-toggle.ap-td-hidden {
+	display: none;
+}
+
 .action-platform-tasks.ap-td.ap-td-docked {
 	height: 100%;
 	display: flex;
