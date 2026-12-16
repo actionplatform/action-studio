@@ -8,6 +8,7 @@ import './media/actionPlatformInitiatives.css';
 import { $, addDisposableListener, append, clearNode, disposableWindowInterval, EventType, getActiveElement, getWindow, isHTMLElement } from '../../../../base/browser/dom.js';
 import { StandardKeyboardEvent } from '../../../../base/browser/keyboardEvent.js';
 import { IAction, Separator, toAction } from '../../../../base/common/actions.js';
+import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { toErrorMessage } from '../../../../base/common/errorMessage.js';
@@ -230,7 +231,8 @@ class TasksPane extends ViewPane {
 		}));
 		this.collapsedIssueGroups = this.readCollapsedIssueGroups();
 		this.grouping = this.storageService.get(GROUPING_KEY, StorageScope.WORKSPACE) === 'initiative' ? 'initiative' : 'date';
-		this._register(this.tasksService.onDidChangeTasks(() => this.refresh()));
+		const refreshScheduler = this._register(new RunOnceScheduler(() => this.refresh(), 100));
+		this._register(this.tasksService.onDidChangeTasks(() => refreshScheduler.schedule()));
 		this._register(this.initiativesService.onDidChange(() => this.refresh()));
 		this.initiativesService.ready.then(() => this.refresh());
 		this._register(this.workspaces.onDidChange(() => {
