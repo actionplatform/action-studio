@@ -340,7 +340,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				save: (taskId, state) => this.tasks.writeMemory(taskId, state),
 			},
 			routeCandidates: () => routeCandidates(this.detection.current?.clis ?? []),
-			event: (taskId, appId, kind, text) => this.log(taskId, { at: Date.now(), appId, kind, text }),
+			event: (taskId, appId, kind, text, stepId) => this.log(taskId, stepId ? { at: Date.now(), appId, kind, text, stepId } : { at: Date.now(), appId, kind, text }),
 			translate: async (cwd, title, description) => {
 				const result = await this.platform.runCommand({ cwd, argv: ['claude', '-p', translationPrompt(title, description), '--output-format', 'text', '--allowedTools', ''], timeoutMs: 90_000 });
 
@@ -350,6 +350,14 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				const result = await this.platform.runCommand({ cwd, argv: ['claude', '-p', planPrompt(title, description), '--output-format', 'text', '--allowedTools', ''], timeoutMs: 90_000 });
 
 				return result.code === 0 ? parsePlan(result.output) : undefined;
+			},
+			planSteps: async (cwd, prompt) => {
+				const result = await this.platform.runCommand({ cwd, argv: ['claude', '-p', prompt, '--output-format', 'text', '--allowedTools', ''], timeoutMs: 90_000 });
+
+				return result.code === 0 ? result.output : undefined;
+			},
+			sendEmail: async () => {
+				throw new Error(localize('actionPlatform.steps.emailNotConfigured', "Email sending is not configured: neither Action Studio nor the action-platform CLI offers a way to send mail yet."));
 			},
 		};
 	}
@@ -647,7 +655,7 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 				worktree: request.worktree,
 				prompt,
 				model: request.lane.model,
-				policy: defaults.permissionPolicy,
+				policy: request.policy ?? defaults.permissionPolicy,
 				testCommand: request.testCommand,
 				resumeSessionId: this.runtime.provider(request.lane.provider).supportsResume ? request.resumeSessionId : undefined,
 				allowOnce: request.allowOnce,
