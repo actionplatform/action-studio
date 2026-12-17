@@ -83,6 +83,18 @@ suite('ActionPlatform live', () => {
 		], [['task.stage', 'task.finished'], 'done', [], 'failed', 'cancelled']);
 	});
 
+	test('a blocked task is cancelled and reopens when it runs again', () => {
+		const running = taskEvents(undefined, task([lane(LaneStage.Agent)], TaskState.Running), app, 10);
+		const blocked = taskEvents(running.snapshot, task([lane(LaneStage.Agent)], TaskState.Blocked), app, 20);
+		const resumed = taskEvents(blocked.snapshot, task([lane(LaneStage.Agent)], TaskState.Running), app, 30);
+
+		assert.deepStrictEqual([
+			blocked.events.map(event => event.type),
+			blocked.events.find(event => event.type === 'task.finished')?.data.outcome,
+			resumed.events.map(event => event.type),
+		], [['task.finished'], 'cancelled', ['task.stage']]);
+	});
+
 	test('a task with no resolvable app sends nothing', () => {
 		assert.deepStrictEqual(taskEvents(undefined, task([lane(LaneStage.Agent)], TaskState.Running), undefined, 10), { events: [], snapshot: undefined });
 	});
