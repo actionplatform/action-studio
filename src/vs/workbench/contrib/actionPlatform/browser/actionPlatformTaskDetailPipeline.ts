@@ -11,7 +11,9 @@ import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { aggregateStep, IAggregateStep, StepState } from '../common/actionPlatformMissionControl.js';
-import { PIPELINE_GROUPS, PipelineGroup, pipelineGroupOf, pipelineGroupState, PipelineMode, pipelineMode } from '../common/actionPlatformPipelineLayout.js';
+import { IPlanStepView, PIPELINE_GROUPS, PipelineGroup, pipelineGroupOf, pipelineGroupState, PipelineMode, pipelineMode, planPipelineMode, planStepViews } from '../common/actionPlatformPipelineLayout.js';
+import { ITaskStep } from '../common/actionPlatformSteps.js';
+import { effectLabel, stepTool } from '../common/actionPlatformStepTools.js';
 import { ITaskApp, LANE_STAGES, LaneStage } from '../common/actionPlatformTasks.js';
 import { button, formatElapsed, stageLabel } from './actionPlatformMissionControlParts.js';
 
@@ -60,6 +62,9 @@ export interface ITaskDetailPipelineOptions {
 	readonly roundIndex: number;
 	readonly activeStage: LaneStage | undefined;
 	readonly onSelectStage: (stage: LaneStage, active: boolean) => void;
+	readonly plan?: readonly ITaskStep[];
+	readonly activeStepId?: string;
+	readonly onSelectStep?: (stepId: string, active: boolean) => void;
 	readonly resizeObserverCtor?: typeof ResizeObserver;
 }
 
@@ -98,7 +103,7 @@ export class TaskDetailPipeline {
 	}
 
 	private layout(width: number): void {
-		const mode = pipelineMode(width);
+		const mode = this.options.plan ? planPipelineMode(width, this.options.plan.length) : pipelineMode(width);
 
 		if (mode === this.mode) {
 			return;
@@ -114,10 +119,14 @@ export class TaskDetailPipeline {
 		this.renderStore.clear();
 		clearNode(this.track);
 		clearNode(this.detail);
-		this.track.classList.toggle('grouped', this.mode !== 'full');
+		this.track.classList.toggle('grouped', !this.options.plan && this.mode !== 'full');
 		this.track.classList.toggle('scroll', this.mode === 'scroll');
 
-		if (this.mode === 'full') {
+		if (this.options.plan) {
+			for (const view of planStepViews(this.options.plan, this.options.apps)) {
+				this.renderPlanStep(this.track, view);
+			}
+		} else if (this.mode === 'full') {
 			for (const stage of LANE_STAGES) {
 				this.renderStage(this.track, stage);
 			}
@@ -194,6 +203,48 @@ export class TaskDetailPipeline {
 		control.setAttribute('aria-label', control.title);
 		control.setAttribute('aria-pressed', String(active));
 		control.dataset.focusKey = `step/${this.options.roundIndex}/${stage}`;
+	}
+
+	private renderPlanStep(list: HTMLElement, view: IPlanStepView): void {
+		const step = view.step;
+		const custom = step.kind === 'custom';
+		const label = !custom && step.stage ? stageLabel(step.stage) : step.title;
+		const active = custom ? this.options.activeStepId === step.id : this.options.activeStage === step.stage && !this.options.closed;
+		const element = append(list, $(`.ap-td-step.${view.state}${active ? '.active' : ''}${custom ? '.custom' : ''}`));
+		const control = button(element, '.ap-td-step-button', '', this.renderStore, () => {
+			if (custom) {
+				this.options.onSelectStep?.(step.id, active);
+			} else if (step.stage) {
+				this.options.onSelectStage(step.stage, active);
+			}
+		});
+		const count = this.options.many && view.mixed ? localize('actionPlatform.mc.stepCount', "{0}/{1}", view.done, view.total) : '';
+		const tool = custom ? stepTool(step.tool) : undefined;
+		const details = [
+			stepStateLabel(view.state),
+			custom ? localize('actionPlatform.mc.stepToolEffect', "{0}, {1}", tool?.label ?? step.tool ?? '', effectLabel(step.effect)) : undefined,
+			this.options.many ? localize('actionPlatform.mc.stepApps', "{0} of {1} apps completed", view.done, view.total) : undefined,
+			view.duration !== undefined ? localize('actionPlatform.mc.stepDuration', "Took {0}", formatElapsed(view.duration)) : undefined,
+			view.at !== undefined ? fromNow(view.at, true, true) : undefined,
+		].filter(Boolean);
+
+		element.setAttribute('role', 'listitem');
+		this.renderDot(control, view.state);
+		append(element, $('span.ap-td-step-line'));
+		append(control, $('span.ap-td-step-name')).textContent = label;
+
+		if (custom) {
+			append(control, $(`span.ap-td-step-effect.${step.effect}`)).textContent = effectLabel(step.effect);
+		}
+
+		if (count) {
+			append(control, $('span.ap-td-step-count')).textContent = count;
+		}
+
+		control.title = `${label}: ${details.join(' \u00b7 ')}`;
+		control.setAttribute('aria-label', control.title);
+		control.setAttribute('aria-pressed', String(active));
+		control.dataset.focusKey = `step/${this.options.roundIndex}/${step.id}`;
 	}
 
 	private renderDot(control: HTMLElement, state: StepState): void {

@@ -2074,3 +2074,20 @@
 	transition: none !important;
 	animation: none !important;
 }
+
+.action-platform-tasks.ap-td .ap-td-step-effect {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--ap-muted);
+	font-size: 10px;
+}
+
+.action-platform-tasks.ap-td .ap-td-step-effect.externalReversible {
+	color: var(--vscode-charts-orange, var(--ap-warn));
+}
+
+.action-platform-tasks.ap-td .ap-td-step-effect.externalIrreversible {
+	color: var(--ap-error);
+}

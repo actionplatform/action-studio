@@ -61,7 +61,7 @@ export function parsePlan(output: string): ITaskPlan | undefined {
 export interface IStepPlanProposal {
 	readonly preset?: PipelinePreset;
 	readonly reason: string;
-	readonly steps: readonly { readonly title: string; readonly instruction: string; readonly tool: string; readonly inputFrom?: readonly string[] }[];
+	readonly steps: readonly { readonly title: string; readonly instruction: string; readonly tool: string; readonly effect?: string; readonly inputFrom?: readonly string[] }[];
 }
 
 const PRESET_LIMITS: readonly PipelinePreset[] = ['audit', 'agentOnly', 'pullRequest', 'testRelease', 'full'];
@@ -75,12 +75,15 @@ export function planStepsPrompt(title: string, description: string, limit: Pipel
 	return [
 		'Plan the task below as steps.',
 		`First choose how far the delivery goes, one of: ${presets.map(preset => `"${preset}"`).join(', ')}. "audit" only reads and reports; the others change code.`,
-		`Then list at most ${maxSteps} extra steps that run after the delivery, each with a title, an instruction and one tool from this catalog:`,
-		...tools.map(tool => `- "${tool.id}": ${tool.label} (effect: ${tool.effect})`),
+		`Then list at most ${maxSteps} extra steps that run after the delivery, each with a title, an instruction and one tool:`,
+		...tools.map(tool => tool.id === 'agent' ? `- "${tool.id}": ${tool.label}: any action at all, done by the agent with the tools it has (commands, MCP servers, connectors such as email). Declare its "effect", one of: "read", "local", "externalReversible", "externalIrreversible". A missing effect counts as "externalIrreversible".` : `- "${tool.id}": ${tool.label} (effect: ${tool.effect})`),
+		'Steps are open-ended: anything that does something and leaves a log can be a step. Use "agent" for any action the other tools do not cover.',
+		'Every action the title or description asks for (send an email, notify someone, call a service...) MUST become a step. Never drop one.',
+		'Declare the true effect: external or irreversible actions need the matching approval, and the engine never lets a step do more than its effect.',
 		'A step receives the output of the step before it; set "input" to a list of earlier step ids ("agent" for the delivery agent, "step1", "step2"...) to choose other inputs.',
-		'The engine enforces the effect of every tool and refuses any step the routine is not allowed to run, so do not plan around the limits. Email recipients come from the routine configuration: never write addresses.',
+		'The engine enforces the effect of every tool and refuses any step the routine is not allowed to run, so do not plan around the limits.',
 		'Use no extra steps when the delivery alone does the task.',
-		'Reply with JSON only, no code fence and no commentary: {"preset": "...", "reason": "...", "steps": [{"title": "...", "instruction": "...", "tool": "...", "input": ["..."]}]}',
+		'Reply with JSON only, no code fence and no commentary: {"preset": "...", "reason": "...", "steps": [{"title": "...", "instruction": "...", "tool": "...", "effect": "...", "input": ["..."]}]}',
 		'',
 		JSON.stringify({ title, description }),
 	].join('\n');
@@ -100,16 +103,16 @@ export function parseStepPlan(output: string): IStepPlanProposal | undefined {
 	try {
 		const value = JSON.parse(output.slice(start, end + 1)) as { preset?: unknown; reason?: unknown; steps?: unknown };
 		const preset = PLANNABLE_PRESETS.find(candidate => candidate === value.preset);
-		const steps: { title: string; instruction: string; tool: string; inputFrom?: string[] }[] = [];
+		const steps: { title: string; instruction: string; tool: string; effect?: string; inputFrom?: string[] }[] = [];
 
-		for (const entry of Array.isArray(value.steps) ? value.steps as readonly { title?: unknown; instruction?: unknown; tool?: unknown; input?: unknown }[] : []) {
+		for (const entry of Array.isArray(value.steps) ? value.steps as readonly { title?: unknown; instruction?: unknown; tool?: unknown; effect?: unknown; input?: unknown }[] : []) {
 			if (typeof entry?.title !== 'string' || !entry.title.trim() || typeof entry.instruction !== 'string' || !entry.instruction.trim()) {
 				continue;
 			}
 
 			const inputFrom = Array.isArray(entry.input) ? entry.input.filter((input): input is string => typeof input === 'string') : undefined;
 
-			steps.push({ title: entry.title.trim(), instruction: entry.instruction.trim(), tool: typeof entry.tool === 'string' ? entry.tool.trim() : '', inputFrom });
+			steps.push({ title: entry.title.trim(), instruction: entry.instruction.trim(), tool: typeof entry.tool === 'string' ? entry.tool.trim() : '', effect: typeof entry.effect === 'string' ? entry.effect.trim() : undefined, inputFrom });
 		}
 
 		return preset || steps.length ? { preset, reason: typeof value.reason === 'string' ? value.reason.trim() : '', steps } : undefined;

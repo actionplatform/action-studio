@@ -7,7 +7,7 @@ import { localize } from '../../../../nls.js';
 import { AutonomyLevel } from './actionPlatformAutonomy.js';
 import { pipelineStages } from './actionPlatformNewTaskPipeline.js';
 import { effectivePowers, IRoutineFixedStep, IRoutinePowers, routinePipelinePreset } from './actionPlatformRoutines.js';
-import { effectRank, IStepTool, StepEffect, stepTool } from './actionPlatformStepTools.js';
+import { declaredEffect, effectRank, StepEffect, stepTool } from './actionPlatformStepTools.js';
 import { LaneStage, PipelinePreset } from './actionPlatformTasks.js';
 
 export type StepKind = 'builtin' | 'custom';
@@ -49,6 +49,7 @@ export interface IPlannedStep {
 	readonly title: string;
 	readonly instruction: string;
 	readonly tool: string;
+	readonly effect?: string;
 	readonly inputFrom?: readonly string[];
 }
 
@@ -69,8 +70,6 @@ export interface IStepGrants {
 	readonly issues: boolean;
 	readonly pullRequest: boolean;
 	readonly ship: boolean;
-	readonly email: boolean;
-	readonly emailRecipients: readonly string[];
 }
 
 export interface IStepRefusal {
@@ -125,7 +124,9 @@ export function builtinStepEffect(stage: LaneStage, preset?: PipelinePreset): St
  */
 export function stepEffect(step: Pick<ITaskStep, 'kind' | 'stage' | 'tool' | 'effect'>): StepEffect {
 	if (step.kind === 'custom') {
-		return stepTool(step.tool)?.effect ?? 'externalIrreversible';
+		const tool = stepTool(step.tool);
+
+		return tool?.id === 'agent' ? declaredEffect(step.effect) : tool?.effect ?? 'externalIrreversible';
 	}
 
 	if (!step.stage) {
@@ -145,7 +146,7 @@ export function planFromPreset(preset: PipelinePreset): ITaskStep[] {
 }
 
 /**
- * A custom step: its effect comes from the tool catalog, and a tool outside the catalog counts as irreversible.
+ * A custom step: its effect comes from the tool catalog or, for the `agent` tool, from its declaration; a tool outside the catalog counts as irreversible.
  */
 export function customStep(id: string, planned: IPlannedStep, fixed: boolean, inputFrom?: readonly string[]): ITaskStep {
 	const tool = stepTool(planned.tool);
@@ -156,7 +157,7 @@ export function customStep(id: string, planned: IPlannedStep, fixed: boolean, in
 		title: planned.title,
 		instruction: planned.instruction,
 		tool: planned.tool,
-		effect: tool?.effect ?? 'externalIrreversible',
+		effect: tool?.id === 'agent' ? declaredEffect(planned.effect) : tool?.effect ?? 'externalIrreversible',
 		inputFrom: inputFrom?.length ? inputFrom : undefined,
 		fixed: fixed || undefined,
 	};
@@ -194,9 +195,9 @@ export function buildStepPlan(preset: PipelinePreset, planned: readonly IPlanned
 }
 
 /**
- * The grants of a routine: issues and pull requests are reversible, shipping is irreversible and needs Full autonomy, email is allowed only for the email tool.
+ * The grants of a routine for built-in stages and read or shell steps: issues and pull requests are reversible, shipping is irreversible and needs Full autonomy.
  */
-export function stepGrants(powers: IRoutinePowers, autonomy: AutonomyLevel, emailRecipients: readonly string[] = []): IStepGrants {
+export function stepGrants(powers: IRoutinePowers, autonomy: AutonomyLevel): IStepGrants {
 	const effective = effectivePowers(powers, autonomy);
 
 	return {
@@ -204,42 +205,22 @@ export function stepGrants(powers: IRoutinePowers, autonomy: AutonomyLevel, emai
 		issues: powers.issues,
 		pullRequest: powers.pullRequest,
 		ship: effective.ship,
-		email: powers.email === true,
-		emailRecipients,
 	};
 }
 
-function toolRefusal(tool: IStepTool | undefined, step: ITaskStep, grants: IStepGrants): string | undefined {
-	if (!tool) {
-		return localize('actionPlatform.steps.unknownTool', "The tool \"{0}\" is not in the step catalog.", step.tool ?? '');
-	}
-
-	if (tool.requires.includes('webhookUrl')) {
-		return localize('actionPlatform.steps.noWebhook', "No webhook is configured for this routine.");
-	}
-
-	if (tool.id === 'email' && !grants.email) {
-		return localize('actionPlatform.steps.noEmail', "The routine is not allowed to send email.");
-	}
-
-	if (tool.requires.includes('emailRecipients') && !grants.emailRecipients.length) {
-		return localize('actionPlatform.steps.noRecipients', "The routine has no email recipients configured.");
-	}
-
-	return undefined;
-}
-
 /**
- * Why the grants refuse a step, or undefined when they allow it.
+ * Why the grants refuse a step, or undefined when they allow it. An `agent` step is never refused: the routine asked for it, and autonomy decides its approval.
  */
 export function stepRefusal(step: ITaskStep, grants: IStepGrants): string | undefined {
-	const tool = step.kind === 'custom' ? stepTool(step.tool) : undefined;
-
 	if (step.kind === 'custom') {
-		const refusal = toolRefusal(tool, step, grants);
+		const tool = stepTool(step.tool);
 
-		if (refusal) {
-			return refusal;
+		if (!tool) {
+			return localize('actionPlatform.steps.unknownTool', "The tool \"{0}\" is not in the step catalog.", step.tool ?? '');
+		}
+
+		if (tool.id === 'agent') {
+			return undefined;
 		}
 	}
 
@@ -259,10 +240,6 @@ export function stepRefusal(step: ITaskStep, grants: IStepGrants): string | unde
 
 			return grants.issues || grants.pullRequest ? undefined : localize('actionPlatform.steps.noReversible', "The routine is not allowed to change anything outside this machine.");
 		case 'externalIrreversible':
-			if (tool?.id === 'email') {
-				return undefined;
-			}
-
 			return step.kind === 'builtin' && grants.ship ? undefined : localize('actionPlatform.steps.noShip', "The routine is not allowed to merge, release or deploy.");
 	}
 }
@@ -319,10 +296,13 @@ export function capPreset(preset: PipelinePreset, powers: IRoutinePowers, autono
  */
 export function customStepPrompt(step: ITaskStep, inputs: readonly { readonly id: string; readonly title: string; readonly output: string }[]): string {
 	const tool = stepTool(step.tool);
-	const rules = tool?.id === 'shell'
-		? 'You may run commands and change files in this worktree only. Nothing may leave this machine: no push, pull request, release, deploy, email or network write.'
-		: tool?.id === 'email'
-			? 'Write only the body of the email as your final message. Do not send it and do not choose recipients: the engine sends it to the recipients configured on the routine. Do not change any file.'
+	const effect = stepEffect(step);
+	const rules = tool?.id === 'agent'
+		? effect === 'read'
+			? 'Do whatever the instruction asks with the tools you have, but only read: do not change any file and do not act outside this machine.'
+			: `Do whatever the instruction asks with the tools you have (commands, MCP servers, connectors such as email). Declared effect: ${effect}. Do not go beyond it.`
+		: tool?.id === 'shell'
+			? 'You may run commands and change files in this worktree only. Nothing may leave this machine: no push, pull request, release, deploy, email or network write.'
 			: 'Only read: do not change, create or delete any file and run only read-only commands.';
 	const sections = [`# Step: ${step.title}`, '', step.instruction ?? ''];
 

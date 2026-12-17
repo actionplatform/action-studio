@@ -4,6 +4,13 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Changed
+- Steps are open-ended: the planner turns every action a routine asks for into a step run by the agent with its own tools (including email), gated only by autonomy. The engine no longer sends email itself.
+
+### Added
+- Routine editor: Send email permission, Auto/Fixed plan mode, email recipients and an inline fixed-steps editor with a plan hint.
+- Task details show the planned steps with effect badges, per-step status, log and output; routine runs list the plan each task used.
+
 ### Added
 - Dynamic task steps: the planner proposes steps for a task from a closed tool catalog (read, shell, email, webhook), each with an effect (read, local, external reversible, external irreversible) checked against the routine permissions and autonomy.
 - Routines accept `planMode` (fixed or auto), fixed steps that always run, email recipients and a Send email permission. New routines default to auto.

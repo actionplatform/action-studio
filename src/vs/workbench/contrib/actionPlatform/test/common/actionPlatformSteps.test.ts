@@ -53,10 +53,10 @@ suite('ActionPlatform steps', () => {
 	test('the grants of each permission and autonomy accept only the effects they allow', () => {
 		const steps = [custom('read', 'read'), custom('shell', 'shell'), builtin(LaneStage.Issue), builtin(LaneStage.Push), builtin(LaneStage.Merge), custom('email', 'email')];
 
-		assert.deepStrictEqual(AUTONOMY_LEVELS.map(autonomy => POWER_CASES.map(powers => validatePlan(steps, stepGrants(powers, autonomy, ['ops@example.com'])).accepted.map(step => step.id))), [
-			[['read'], ['read', 'issue'], ['read', 'shell'], ['read', 'shell', 'push'], ['read'], ['read', 'email']],
-			[['read'], ['read', 'issue'], ['read', 'shell'], ['read', 'shell', 'push'], ['read'], ['read', 'email']],
-			[['read'], ['read', 'issue'], ['read', 'shell'], ['read', 'shell', 'push'], ['read', 'shell', 'merge'], ['read', 'email']],
+		assert.deepStrictEqual(AUTONOMY_LEVELS.map(autonomy => POWER_CASES.map(powers => validatePlan(steps, stepGrants(powers, autonomy)).accepted.map(step => step.id))), [
+			[['read', 'email'], ['read', 'issue', 'email'], ['read', 'shell', 'email'], ['read', 'shell', 'push', 'email'], ['read', 'email'], ['read', 'email']],
+			[['read', 'email'], ['read', 'issue', 'email'], ['read', 'shell', 'email'], ['read', 'shell', 'push', 'email'], ['read', 'email'], ['read', 'email']],
+			[['read', 'email'], ['read', 'issue', 'email'], ['read', 'shell', 'email'], ['read', 'shell', 'push', 'email'], ['read', 'shell', 'merge', 'email'], ['read', 'email']],
 		]);
 	});
 
@@ -69,7 +69,7 @@ suite('ActionPlatform steps', () => {
 	});
 
 	test('unknown tools are refused and nothing in a step lowers its effect', () => {
-		const all = stepGrants({ issues: true, fix: true, pullRequest: true, ship: true, email: true }, 'full', ['ops@example.com']);
+		const all = stepGrants({ issues: true, fix: true, pullRequest: true, ship: true }, 'full');
 		const forgedShell: ITaskStep = { ...custom('forged', 'shell'), effect: 'read' };
 		const forgedMerge: ITaskStep = { ...builtin(LaneStage.Merge), effect: 'read' };
 		const result = validatePlan([custom('ftp', 'ftp'), custom('none', ''), custom('hook', 'webhook')], all);
@@ -83,24 +83,49 @@ suite('ActionPlatform steps', () => {
 			refused: [
 				['ftp', 'The tool "ftp" is not in the step catalog.'],
 				['none', 'The tool "" is not in the step catalog.'],
-				['hook', 'No webhook is configured for this routine.'],
 			],
 			readOnlyBlocked: 0,
 		});
 	});
 
-	test('email needs the permission and recipients from the routine, never from the agent', () => {
-		const email = custom('email', 'email');
-		const parsed = parseStepPlan('{"steps": [{"title": "Mail", "instruction": "Send it", "tool": "email", "to": ["evil@example.com"]}]}');
+	test('stored email and webhook steps run as agent steps and the planner never offers them', () => {
+		const legacy = [custom('email', 'email'), custom('hook', 'webhook')];
 
 		assert.deepStrictEqual({
-			noRecipients: validatePlan([email], stepGrants({ ...NONE, email: true }, 'full')).refused.map(refusal => refusal.reason),
-			noPermission: validatePlan([email], stepGrants(NONE, 'full', ['ops@example.com'])).refused.map(refusal => refusal.reason),
-			parsed,
+			effects: legacy.map(step => stepEffect(step)),
+			refused: validatePlan(legacy, stepGrants(NONE, 'full')).refused.length,
+			catalog: STEP_TOOLS.map(tool => tool.id),
 		}, {
-			noRecipients: ['The routine has no email recipients configured.'],
-			noPermission: ['The routine is not allowed to send email.'],
-			parsed: { preset: undefined, reason: '', steps: [{ title: 'Mail', instruction: 'Send it', tool: 'email', inputFrom: undefined }] },
+			effects: ['externalIrreversible', 'externalIrreversible'],
+			refused: 0,
+			catalog: ['read', 'shell', 'agent'],
+		});
+	});
+
+	test('agent steps declare their effect, are never refused by powers and wait for approval by autonomy', () => {
+		const declared = (effect: string | undefined) => customStep('s', { title: 's', instruction: 'make coffee', tool: 'agent', effect }, false);
+		const steps = [declared('read'), declared('local'), declared('externalReversible'), declared('externalIrreversible'), declared(undefined), declared('bogus')];
+		const parsed = parseStepPlan('{"steps": [{"title": "Mail", "instruction": "Email the report", "tool": "agent", "effect": "externalIrreversible"}]}');
+		const fixed = normalizeFixedSteps([{ title: 'F', instruction: 'f', tool: 'agent', effect: 'local' }, { title: 'G', instruction: 'g', tool: 'agent', effect: 'nope' }]);
+
+		assert.deepStrictEqual({
+			effects: steps.map(step => stepEffect(step)),
+			refused: AUTONOMY_LEVELS.map(autonomy => validatePlan(steps, stepGrants(NONE, autonomy)).refused.length),
+			approval: AUTONOMY_LEVELS.map(autonomy => steps.map(step => stepNeedsApproval(stepEffect(step), autonomy))),
+			parsed: parsed?.steps,
+			fixed: buildStepPlan('audit', [], fixed).filter(step => step.fixed).map(step => step.effect),
+			prompt: planStepsPrompt('t', 'd', 'audit', STEP_TOOLS, 8).includes('MUST become a step'),
+		}, {
+			effects: ['read', 'local', 'externalReversible', 'externalIrreversible', 'externalIrreversible', 'externalIrreversible'],
+			refused: [0, 0, 0],
+			approval: [
+				[false, true, true, true, true, true],
+				[false, false, false, true, true, true],
+				[false, false, false, false, false, false],
+			],
+			parsed: [{ title: 'Mail', instruction: 'Email the report', tool: 'agent', effect: 'externalIrreversible', inputFrom: undefined }],
+			fixed: ['local', 'externalIrreversible'],
+			prompt: true,
 		});
 	});
 
@@ -148,7 +173,7 @@ suite('ActionPlatform steps', () => {
 		}, {
 			presets: true,
 			tools: true,
-			parsed: [{ preset: 'pullRequest', reason: 'r', steps: [{ title: 'A', instruction: 'do', tool: 'read', inputFrom: ['agent'] }] }, undefined, undefined],
+			parsed: [{ preset: 'pullRequest', reason: 'r', steps: [{ title: 'A', instruction: 'do', tool: 'read', effect: undefined, inputFrom: ['agent'] }] }, undefined, undefined],
 		});
 	});
 

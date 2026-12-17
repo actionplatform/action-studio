@@ -19,34 +19,57 @@ export function effectRank(effect: StepEffect): number {
 	return STEP_EFFECTS.indexOf(effect);
 }
 
+/**
+ * The short name of an effect for badges and hints.
+ */
+export function effectLabel(effect: StepEffect): string {
+	switch (effect) {
+		case 'read': return localize('actionPlatform.stepEffect.read', "read");
+		case 'local': return localize('actionPlatform.stepEffect.local', "local");
+		case 'externalReversible': return localize('actionPlatform.stepEffect.externalReversible', "external, reversible");
+		case 'externalIrreversible': return localize('actionPlatform.stepEffect.externalIrreversible', "external, irreversible");
+	}
+}
+
 export function isStepEffect(value: unknown): value is StepEffect {
 	return STEP_EFFECTS.some(effect => effect === value);
 }
 
-export type StepToolId = 'read' | 'shell' | 'email' | 'webhook';
-
-export type StepToolRequirement = 'emailRecipients' | 'webhookUrl';
+export type StepToolId = 'read' | 'shell' | 'agent';
 
 /**
- * A tool a custom step may use. The catalog is closed: its effect is the one the engine enforces.
+ * A tool a custom step may use. The effect of the `agent` tool is declared by the step, the others are fixed.
  */
 export interface IStepTool {
 	readonly id: StepToolId;
 	readonly label: string;
 	readonly effect: StepEffect;
-	readonly requires: readonly StepToolRequirement[];
 }
 
 export const STEP_TOOLS: readonly IStepTool[] = [
-	{ id: 'read', label: localize('actionPlatform.stepTool.read', "Read-only analysis"), effect: 'read', requires: [] },
-	{ id: 'shell', label: localize('actionPlatform.stepTool.shell', "Commands in the worktree"), effect: 'local', requires: [] },
-	{ id: 'email', label: localize('actionPlatform.stepTool.email', "Send an email"), effect: 'externalIrreversible', requires: ['emailRecipients'] },
-	{ id: 'webhook', label: localize('actionPlatform.stepTool.webhook', "Call a webhook"), effect: 'externalIrreversible', requires: ['webhookUrl'] },
+	{ id: 'read', label: localize('actionPlatform.stepTool.read', "Read-only analysis"), effect: 'read' },
+	{ id: 'shell', label: localize('actionPlatform.stepTool.shell', "Commands in the worktree"), effect: 'local' },
+	{ id: 'agent', label: localize('actionPlatform.stepTool.agent', "Any task"), effect: 'externalIrreversible' },
 ];
 
+const LEGACY_AGENT_TOOLS: ReadonlySet<string> = new Set(['email', 'webhook']);
+
 /**
- * The catalog entry of a tool id, or undefined when the id is not in the catalog.
+ * The catalog entry of a tool id, or undefined when the id is not in the catalog. Stored `email` and `webhook` steps run as `agent` steps.
  */
 export function stepTool(id: string | undefined): IStepTool | undefined {
-	return id === undefined ? undefined : STEP_TOOLS.find(tool => tool.id === id);
+	if (id === undefined) {
+		return undefined;
+	}
+
+	const key = LEGACY_AGENT_TOOLS.has(id) ? 'agent' : id;
+
+	return STEP_TOOLS.find(tool => tool.id === key);
+}
+
+/**
+ * The effect a step declared for the `agent` tool, or irreversible when it declared none or an invalid one.
+ */
+export function declaredEffect(value: unknown): StepEffect {
+	return isStepEffect(value) ? value : 'externalIrreversible';
 }

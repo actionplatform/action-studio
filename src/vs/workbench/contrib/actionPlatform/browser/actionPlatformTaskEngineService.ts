@@ -356,9 +356,6 @@ class ActionPlatformTaskEngineService extends Disposable implements IActionPlatf
 
 				return result.code === 0 ? result.output : undefined;
 			},
-			sendEmail: async () => {
-				throw new Error(localize('actionPlatform.steps.emailNotConfigured', "Email sending is not configured: neither Action Studio nor the action-platform CLI offers a way to send mail yet."));
-			},
 		};
 	}
 
