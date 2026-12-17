@@ -141,6 +141,7 @@ class ActionPlatformRoutineRunner extends Disposable implements IActionPlatformR
 				apps: apps.map(app => draftLane({ appId: app.app.id, appName: app.app.name, appKey: app.key }, provider, model)),
 				createdBy: `${ROUTINE_CREATED_BY}:${routine.id}`,
 				defaults,
+				createIssue: routine.powers.issues,
 				pipeline,
 				autonomy: routine.autonomy,
 			});

@@ -932,8 +932,9 @@ export class TaskEngine {
 	private async finishAudit(taskId: string, appId: string, cwd: string, output: string): Promise<void> {
 		const task = this.task(taskId);
 		const opened: string[] = [];
+		const findings = task.createIssue === false && !task.issue ? [] : parseAuditFindings(output);
 
-		for (const finding of parseAuditFindings(output)) {
+		for (const finding of findings) {
 			try {
 				const issue = await this.platformCall(() => this.ports.platform.createIssue(task, appId, { title: `[${finding.severity}] ${finding.title}`, body: `${finding.body}\n\nFound by the audit ${task.id}.`, labels: ['action-studio', 'audit'] }));
 
