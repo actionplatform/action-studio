@@ -4,6 +4,14 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.22]
+
+### Changed
+- Live is on by default and no longer asks for confirmation; turn it off with the setting `actionPlatform.live.enabled`.
+
+### Fixed
+- Stopped (blocked) tasks no longer show as running on the web; they publish as cancelled and reopen when they run again.
+
 ## [1.150.0-action.21]
 
 ### Fixed
