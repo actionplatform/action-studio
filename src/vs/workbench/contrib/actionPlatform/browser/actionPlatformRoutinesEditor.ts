@@ -994,7 +994,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			const box = append(row, $('input')) as HTMLInputElement;
 
 			box.type = 'checkbox';
-			box.checked = locked ? false : draft.powers[key];
+			box.checked = locked ? false : draft.powers[key] === true;
 			box.disabled = locked;
 			store.add(addDisposableListener(box, EventType.CHANGE, () => draft.powers = { ...draft.powers, [key]: box.checked }));
 			append(row, $('span')).textContent = label;
