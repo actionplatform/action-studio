@@ -95,6 +95,37 @@ suite('ActionPlatform live', () => {
 		], [['task.finished'], 'cancelled', ['task.stage']]);
 	});
 
+	test('a task without a plan keeps its snapshot without steps', () => {
+		const sent = taskEvents(undefined, task([lane(LaneStage.Agent)], TaskState.Running), app, 10);
+
+		assert.deepStrictEqual(sent.snapshot, { stage: 'implement', stageStatus: 'started', issueUrl: undefined, pullRequestUrl: undefined, finished: undefined });
+	});
+
+	test('custom plan steps are sent on change with their logs tagged by step', () => {
+		const plan: ITask['plan'] = [
+			{ id: 'S-0', kind: 'builtin', stage: LaneStage.Agent, title: 'Agent', effect: 'local' },
+			{ id: 'S-1', kind: 'custom', title: 'Check token=abc123', tool: 'shell', effect: 'read' },
+		];
+		const withState = (stepStates: ITaskApp['stepStates']) => task([lane(LaneStage.Agent, 'running', { stepStates })], TaskState.Running, { plan });
+		const first = taskEvents(undefined, withState(undefined), app, 10);
+		const running = taskEvents(first.snapshot, withState({ 'S-1': { status: 'running', log: ['ran ghp_abcdefghijklmnopqrstuvwxyz0123456789'] } }), app, 11);
+		const same = taskEvents(running.snapshot, withState({ 'S-1': { status: 'running', log: ['ran ghp_abcdefghijklmnopqrstuvwxyz0123456789'] } }), app, 12);
+		const done = taskEvents(same.snapshot, withState({ 'S-1': { status: 'done', output: 'y'.repeat(5000), log: ['ran ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'ok'] } }), app, 13);
+		const step = (status: string, output?: string) => ({ task_id: 'T-1', stage: 'implement', status: 'started', step: { step_id: 'S-1', app_name: 'storefront', title: 'Check token=***', tool: 'shell', effect: 'read', status, output, error: undefined } });
+
+		assert.deepStrictEqual([
+			first.events.map(event => [event.type, event.data]),
+			running.events.map(event => [event.type, event.data]),
+			same.events,
+			done.events.map(event => [event.type, event.data]),
+		], [
+			[['task.created', { task_id: 'T-1', title: 'Fix test', source: { kind: 'manual' }, app_names: ['storefront'] }], ['task.stage', { task_id: 'T-1', stage: 'implement', status: 'started' }], ['task.stage', step('pending')]],
+			[['task.stage', step('running')], ['task.log', { task_id: 'T-1', step_id: 'S-1', lines: [{ at: new Date(11).toISOString(), text: 'ran ***' }] }]],
+			[],
+			[['task.stage', step('done', 'y'.repeat(2048))], ['task.log', { task_id: 'T-1', step_id: 'S-1', lines: [{ at: new Date(13).toISOString(), text: 'ok' }] }]],
+		]);
+	});
+
 	test('a task with no resolvable app sends nothing', () => {
 		assert.deepStrictEqual(taskEvents(undefined, task([lane(LaneStage.Agent)], TaskState.Running), undefined, 10), { events: [], snapshot: undefined });
 	});
