@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.26]
+
+### Fixed
+- The pinned Action Platform CLI is now 0.101.0 (was 0.87.1), so Hub search and Live work on machines that use the pinned install.
+
 ## [1.150.0-action.25]
 
 ### Added
