@@ -6,6 +6,8 @@
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { AgentEvent } from './actionPlatformAgents.js';
 import { IRoutine, IRoutineRun } from './actionPlatformRoutines.js';
+import { StepStatus } from './actionPlatformSteps.js';
+import { StepEffect } from './actionPlatformStepTools.js';
 import { ITask, ITaskApp, LANE_STAGES, LaneStage, TaskState } from './actionPlatformTasks.js';
 
 export const LIVE_BATCH_MAX_EVENTS = 500;
@@ -37,7 +39,21 @@ export interface ILiveSource {
 	readonly routine_id?: string;
 }
 
-export type LiveValue = string | number | boolean | undefined | readonly string[] | readonly ILiveLine[] | ILiveSource;
+/**
+ * A custom plan step as the web sees it, sent as the optional `step` field of a `task.stage` event.
+ */
+export interface ILiveStep {
+	readonly step_id: string;
+	readonly app_name: string;
+	readonly title: string;
+	readonly tool?: string;
+	readonly effect: StepEffect;
+	readonly status: StepStatus;
+	readonly output?: string;
+	readonly error?: string;
+}
+
+export type LiveValue = string | number | boolean | undefined | readonly string[] | readonly ILiveLine[] | ILiveSource | ILiveStep;
 
 export interface ILiveDraft {
 	readonly type: LiveEventType;
@@ -72,6 +88,15 @@ export interface ILiveTaskSnapshot {
 	readonly issueUrl?: string;
 	readonly pullRequestUrl?: string;
 	readonly finished?: LiveOutcome;
+	readonly steps?: Readonly<Record<string, ILiveStepSnapshot>>;
+}
+
+/**
+ * What was last sent for one step of one lane: its payload signature and how many of its log lines.
+ */
+export interface ILiveStepSnapshot {
+	readonly signature: string;
+	readonly logCount: number;
 }
 
 export interface ILiveRoutineSnapshot {
@@ -294,11 +319,62 @@ export function taskEvents(previous: ILiveTaskSnapshot | undefined, task: ITask,
 		events.push({ type: 'task.finished', at: now, app, data: { task_id: task.id, outcome, summary: redactLine(task.title, context) } });
 	}
 
-	return { events, snapshot: { stage: current.stage, stageStatus: current.status, issueUrl, pullRequestUrl, finished: outcome } };
+	const snapshot: ILiveTaskSnapshot = { stage: current.stage, stageStatus: current.status, issueUrl, pullRequestUrl, finished: outcome };
+
+	if (!task.plan) {
+		return { events, snapshot };
+	}
+
+	const steps = stepEvents(previous?.steps, task, app, current, now, context);
+
+	return { events: [...events, ...steps.events], snapshot: { ...snapshot, steps: steps.snapshot } };
 }
 
-export function logDraft(taskId: string, app: ILiveApp, lines: readonly ILiveLine[], now: number): ILiveDraft {
-	return { type: 'task.log', at: now, app, data: { task_id: taskId, lines } };
+function stepEvents(previous: Readonly<Record<string, ILiveStepSnapshot>> | undefined, task: ITask, app: ILiveApp, current: { readonly stage: LiveStage; readonly status: 'started' | 'done' | 'failed' }, now: number, context: IRedactContext): { readonly events: ILiveDraft[]; readonly snapshot: Record<string, ILiveStepSnapshot> } {
+	const events: ILiveDraft[] = [];
+	const snapshot: Record<string, ILiveStepSnapshot> = {};
+	const at = new Date(now).toISOString();
+
+	for (const lane of task.apps) {
+		for (const step of task.plan ?? []) {
+			if (step.kind !== 'custom') {
+				continue;
+			}
+
+			const state = lane.stepStates?.[step.id];
+			const key = `${lane.appId}/${step.id}`;
+			const payload: ILiveStep = {
+				step_id: step.id,
+				app_name: lane.appName,
+				title: redactLine(step.title, context),
+				tool: step.tool,
+				effect: step.effect,
+				status: state?.status ?? 'pending',
+				output: state?.output === undefined ? undefined : redactLine(state.output, context),
+				error: state?.error === undefined ? undefined : redactLine(state.error, context),
+			};
+			const signature = JSON.stringify(payload);
+			const log = state?.log ?? [];
+			const before = previous?.[key];
+			const sent = before && before.logCount <= log.length ? before.logCount : 0;
+
+			if (before?.signature !== signature) {
+				events.push({ type: 'task.stage', at: now, app, data: { task_id: task.id, stage: current.stage, status: current.status, step: payload } });
+			}
+
+			if (log.length > sent) {
+				events.push({ type: 'task.log', at: now, app, data: { task_id: task.id, step_id: step.id, lines: log.slice(sent).map(text => ({ at, text: redactLine(text, context) })) } });
+			}
+
+			snapshot[key] = { signature, logCount: log.length };
+		}
+	}
+
+	return { events, snapshot };
+}
+
+export function logDraft(taskId: string, app: ILiveApp, lines: readonly ILiveLine[], now: number, stepId?: string): ILiveDraft {
+	return { type: 'task.log', at: now, app, data: stepId === undefined ? { task_id: taskId, lines } : { task_id: taskId, step_id: stepId, lines } };
 }
 
 export type LiveRoutineState = 'active' | 'paused' | 'archived';
