@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.25]
+
+### Added
+- Live sends the steps of a task plan to the web app: status, effect, output and a log per step, as optional fields on existing events. Tasks without a plan send exactly what they sent before.
+
 ## [1.150.0-action.24]
 
 ### Changed
