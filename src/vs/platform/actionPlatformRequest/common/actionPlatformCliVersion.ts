@@ -7,23 +7,31 @@
 export interface IActionPlatformCliPin {
 	readonly pinned: string;
 	readonly range: string;
+	readonly fallbacks?: readonly string[];
 }
 
 export type CliSource = 'pinned' | 'path' | 'none';
 
 export type CliInstallState = 'idle' | 'installing' | 'installed' | 'failed' | 'unavailable';
 
-export type CliResolutionReason = 'pinned' | 'inRange' | 'outOfRange' | 'unknownVersion' | 'noPin' | 'missing';
+export type CliResolutionReason = 'pinned' | 'fallback' | 'latest' | 'capable' | 'inRange' | 'outOfRange' | 'unknownVersion' | 'noPin' | 'missing';
 
-/** A CLI found on disk and the version its `--version` reported. */
+export type CliFeature = 'hub' | 'live';
+
+export const CLI_FEATURES: readonly CliFeature[] = ['hub', 'live'];
+
+/** A CLI found on disk, the version its `--version` reported and, when probed, the features it answered. */
 export interface ICliCandidate {
 	readonly path: string;
 	readonly version?: string;
+	readonly features?: readonly CliFeature[];
 }
 
 export interface ICliCandidates {
 	readonly pin?: IActionPlatformCliPin;
 	readonly pinned?: ICliCandidate;
+	readonly fallback?: ICliCandidate;
+	readonly latest?: ICliCandidate;
 	readonly onPath?: ICliCandidate;
 	readonly install: CliInstallState;
 	readonly installError?: string;
@@ -40,6 +48,7 @@ export interface ICliResolution {
 	readonly pathVersion?: string;
 	readonly install: CliInstallState;
 	readonly installError?: string;
+	readonly missingFeatures?: readonly CliFeature[];
 }
 
 export type Semver = readonly [number, number, number, string];
@@ -124,30 +133,49 @@ export function isHealthyPinned(candidate: ICliCandidate | undefined, pin: IActi
 	return !!version && !!pinned && compareSemver(version, pinned) === 0;
 }
 
-/** Picks the CLI to use: healthy pinned install, then PATH within range, then PATH flagged degraded, then none. */
+/** Features a candidate did not answer; undefined when it was never probed. */
+export function missingFeatures(candidate: ICliCandidate | undefined): readonly CliFeature[] | undefined {
+	return candidate?.features ? CLI_FEATURES.filter(feature => !candidate.features?.includes(feature)) : undefined;
+}
+
+/** Picks the CLI to use: healthy pinned install, PATH within range, PATH with every feature, fallback install, latest install with every feature, then PATH flagged degraded, then none. */
 export function resolveCliSource(candidates: ICliCandidates): ICliResolution {
-	const { pin, pinned, onPath, install, installError } = candidates;
+	const { pin, pinned, fallback, latest, onPath, install, installError } = candidates;
 	const base = { pinnedVersion: pin?.pinned, pathVersion: onPath?.version, install, installError };
 
 	if (pinned && isHealthyPinned(pinned, pin)) {
 		return { ...base, source: 'pinned', path: pinned.path, version: pinned.version, degraded: false, reason: 'pinned' };
 	}
 
-	if (!onPath) {
-		return { ...base, source: 'none', degraded: true, reason: 'missing' };
-	}
+	const found = onPath ? { ...base, source: 'path' as const, path: onPath.path, version: onPath.version } : undefined;
 
-	const found = { ...base, source: 'path' as const, path: onPath.path, version: onPath.version };
-
-	if (!pin) {
+	if (found && !pin) {
 		return { ...found, degraded: false, reason: 'noPin' };
 	}
 
-	if (!parseSemver(onPath.version)) {
-		return { ...found, degraded: true, reason: 'unknownVersion' };
+	if (found && pin && satisfiesRange(onPath?.version, pin.range)) {
+		return { ...found, degraded: false, reason: 'inRange' };
 	}
 
-	return satisfiesRange(onPath.version, pin.range) ? { ...found, degraded: false, reason: 'inRange' } : { ...found, degraded: true, reason: 'outOfRange' };
+	if (found && missingFeatures(onPath)?.length === 0) {
+		return { ...found, degraded: false, reason: 'capable' };
+	}
+
+	if (fallback) {
+		const missing = missingFeatures(fallback) ?? CLI_FEATURES;
+
+		return { ...base, source: 'pinned', path: fallback.path, version: fallback.version, degraded: missing.length > 0, reason: 'fallback', missingFeatures: missing };
+	}
+
+	if (latest && missingFeatures(latest)?.length === 0) {
+		return { ...base, source: 'pinned', path: latest.path, version: latest.version, degraded: false, reason: 'latest', missingFeatures: [] };
+	}
+
+	if (!found) {
+		return { ...base, source: 'none', degraded: true, reason: 'missing' };
+	}
+
+	return { ...found, degraded: true, reason: parseSemver(onPath?.version) ? 'outOfRange' : 'unknownVersion', missingFeatures: missingFeatures(onPath) };
 }
 
 /** True when CLI-dependent features (agent MCP config, local release and deploy) may run. */
@@ -170,12 +198,14 @@ export function pythonCandidates(windows: boolean): readonly (readonly string[])
 	return windows ? [['python'], ['py', '-3']] : [['python3']];
 }
 
-/** Argv lists that build the pinned venv with uv when present, otherwise with the system Python and pip. */
-export function cliInstallSteps(tool: { readonly uv?: string; readonly python?: readonly string[] }, venv: string, python: string, pinned: string): readonly (readonly string[])[] | undefined {
-	const spec = `action-platform==${pinned}`;
+/** Argv lists that build the pinned venv with uv when present, otherwise with the system Python and pip; `managedPython` lets uv fetch its own interpreter. */
+export function cliInstallSteps(tool: { readonly uv?: string; readonly python?: readonly string[]; readonly managedPython?: string }, venv: string, python: string, pinned: string): readonly (readonly string[])[] | undefined {
+	const spec = cliPackageSpec(pinned);
 
 	if (tool.uv) {
-		return [[tool.uv, 'venv', '--quiet', venv], [tool.uv, 'pip', 'install', '--quiet', '--python', python, spec]];
+		const venvArgs = tool.managedPython ? ['venv', '--quiet', '--python', tool.managedPython, venv] : ['venv', '--quiet', venv];
+
+		return [[tool.uv, ...venvArgs], [tool.uv, 'pip', 'install', '--quiet', '--python', python, spec]];
 	}
 
 	if (tool.python?.length) {
@@ -183,4 +213,134 @@ export function cliInstallSteps(tool: { readonly uv?: string; readonly python?: 
 	}
 
 	return undefined;
+}
+
+export type CliInstallMode = 'uv' | 'python' | 'pipx' | 'uvDownload';
+
+/** One way to install the CLI, with the argv prefix of the tool it runs; empty for a tool not yet downloaded. */
+export interface ICliInstallAttempt {
+	readonly mode: CliInstallMode;
+	readonly tool: readonly string[];
+}
+
+/** Why one attempt failed. */
+export interface ICliInstallFailure {
+	readonly version: string;
+	readonly mode: CliInstallMode;
+	readonly reason: string;
+}
+
+export const UV_VERSION = '0.9.17';
+
+export const MANAGED_PYTHON = '3.12';
+
+/** Install attempts in order: uv on PATH, each usable Python, pipx, then a downloaded uv. */
+export function cliInstallAttempts(tools: { readonly uv?: string; readonly pythons: readonly (readonly string[])[]; readonly pipx?: string; readonly download: boolean }): readonly ICliInstallAttempt[] {
+	const attempts: ICliInstallAttempt[] = [];
+
+	if (tools.uv) {
+		attempts.push({ mode: 'uv', tool: [tools.uv] });
+	}
+
+	for (const python of tools.pythons) {
+		attempts.push({ mode: 'python', tool: python });
+	}
+
+	if (tools.pipx) {
+		attempts.push({ mode: 'pipx', tool: [tools.pipx] });
+	}
+
+	if (tools.download) {
+		attempts.push({ mode: 'uvDownload', tool: [] });
+	}
+
+	return attempts;
+}
+
+/** Argv lists for one attempt; pipx is pointed at a private home through `pipxEnv`. */
+export function cliAttemptSteps(attempt: ICliInstallAttempt, venv: string, python: string, version: string): readonly (readonly string[])[] | undefined {
+	switch (attempt.mode) {
+		case 'uv':
+			return cliInstallSteps({ uv: attempt.tool[0] }, venv, python, version);
+		case 'python':
+			return cliInstallSteps({ python: attempt.tool }, venv, python, version);
+		case 'uvDownload':
+			return attempt.tool.length ? cliInstallSteps({ uv: attempt.tool[0], managedPython: MANAGED_PYTHON }, venv, python, version) : undefined;
+		case 'pipx':
+			return [[...attempt.tool, 'install', '--force', cliPackageSpec(version)]];
+	}
+}
+
+/** Environment that keeps a pipx install inside the version root. */
+export function pipxEnv(home: string, binDir: string): Readonly<Record<string, string>> {
+	return { PIPX_HOME: home, PIPX_BIN_DIR: binDir };
+}
+
+export const LATEST_CLI = 'latest';
+
+/** The pip requirement for a version, unpinned for the latest release. */
+export function cliPackageSpec(version: string): string {
+	return version === LATEST_CLI ? 'action-platform' : `action-platform==${version}`;
+}
+
+/** Versions to try: the pin, each valid fallback below it newest first, then the latest release, without repeats. */
+export function cliVersionsToTry(pin: IActionPlatformCliPin): readonly string[] {
+	const pinned = parseSemver(pin.pinned);
+	const fallbacks = (pin.fallbacks ?? [])
+		.filter(version => {
+			const parsed = parseSemver(version);
+
+			return !!parsed && !!pinned && compareSemver(parsed, pinned) < 0;
+		})
+		.sort((a, b) => compareSemver(parseSemver(b) as Semver, parseSemver(a) as Semver));
+
+	return [...new Set([pin.pinned, ...fallbacks, LATEST_CLI])];
+}
+
+const MISSING_VERSION = /No matching distribution found|Could not find a version that satisfies|was not found in the package registry|no version of action-platform|No solution found/i;
+
+/** True when installer output says the requested version does not exist on the index. */
+export function isMissingVersionOutput(output: string): boolean {
+	return MISSING_VERSION.test(output);
+}
+
+/** True when `python --version` ran and reported Python 3; the Windows Store stub fails or prints nothing. */
+export function isUsablePython(code: number | null, output: string): boolean {
+	return code === 0 && /Python 3\.\d+/.test(output);
+}
+
+/** Last non-empty lines of a command output. */
+export function tailLines(output: string, count = 3): string {
+	return output.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-count).join(' ');
+}
+
+/** One line per failed attempt, for the install error shown to the user. */
+export function formatInstallFailures(failures: readonly ICliInstallFailure[]): string {
+	return failures.map(failure => `${failure.version} ${failure.mode}: ${failure.reason}`).join('\n');
+}
+
+/** Release asset of the standalone uv for a Node platform and arch, or undefined when uv publishes none. */
+export function uvAssetName(platform: string, arch: string): string | undefined {
+	const cpu = arch === 'x64' ? 'x86_64' : arch === 'arm64' ? 'aarch64' : undefined;
+
+	if (!cpu) {
+		return undefined;
+	}
+
+	switch (platform) {
+		case 'win32': return `uv-${cpu}-pc-windows-msvc.zip`;
+		case 'darwin': return `uv-${cpu}-apple-darwin.tar.gz`;
+		case 'linux': return `uv-${cpu}-unknown-linux-gnu.tar.gz`;
+		default: return undefined;
+	}
+}
+
+/** Download URL of a uv release asset. */
+export function uvAssetUrl(version: string, asset: string): string {
+	return `https://github.com/astral-sh/uv/releases/download/${version}/${asset}`;
+}
+
+/** The hex digest of a `.sha256` file such as `<hex> *uv.zip`, lower-cased. */
+export function parseSha256(text: string): string | undefined {
+	return /\b(?<digest>[0-9a-fA-F]{64})\b/.exec(text)?.groups?.digest.toLowerCase();
 }
