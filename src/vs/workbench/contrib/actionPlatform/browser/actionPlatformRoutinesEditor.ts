@@ -478,7 +478,6 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			may.fix ? localize('actionPlatform.routine.mayFix', "Implement fixes in a worktree") : '',
 			may.pullRequest ? localize('actionPlatform.routine.mayPr', "Open pull requests") : '',
 			may.ship ? localize('actionPlatform.routine.mayShip', "Merge and release") : '',
-			may.email ? localize('actionPlatform.routine.mayEmail', "Send email") : '',
 		].filter(Boolean);
 
 		append(autonomy, $('.ap-rt-muted')).textContent = allowed.length ? allowed.join(', ') : localize('actionPlatform.routine.readOnly', "Reads and reports only.");
@@ -495,7 +494,6 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		plan.textContent = summaryLine(
 			routine.planMode === 'auto' ? localize('actionPlatform.routine.planAutoValue', "The agent plans each run") : localize('actionPlatform.routine.planFixedValue', "Fixed pipeline"),
 			routine.fixedSteps?.length ? localize('actionPlatform.routine.fixedStepsValue', "{0} fixed steps", routine.fixedSteps.length) : undefined,
-			routine.emailRecipients?.length ? localize('actionPlatform.routine.recipientsValue', "{0} email recipients", routine.emailRecipients.length) : undefined,
 		);
 
 		row(localize('actionPlatform.routine.limits', "Limits")).textContent = summaryLine(localize('actionPlatform.routine.maxTasksValue', "Max {0} tasks per run", routine.maxTasks), routine.skipIfActive ? localize('actionPlatform.routine.skipActive', "Skip if the last run is active") : undefined);
@@ -1007,7 +1005,6 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			['fix', localize('actionPlatform.routine.mayFix', "Implement fixes in a worktree")],
 			['pullRequest', localize('actionPlatform.routine.mayPr', "Open pull requests")],
 			['ship', localize('actionPlatform.routine.mayShip', "Merge and release")],
-			['email', localize('actionPlatform.routine.mayEmail', "Send email")],
 		];
 
 		for (const [key, label] of powers) {

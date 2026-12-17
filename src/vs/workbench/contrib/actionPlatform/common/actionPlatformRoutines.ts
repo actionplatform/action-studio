@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { AutonomyLevel, normalizeAutonomy } from './actionPlatformAutonomy.js';
+import { isStepEffect, StepEffect } from './actionPlatformStepTools.js';
 import { ITask, PipelinePreset } from './actionPlatformTasks.js';
 
 export const ROUTINE_CREATED_BY = 'routine';
@@ -29,6 +30,7 @@ export interface IRoutineFixedStep {
 	readonly title: string;
 	readonly instruction: string;
 	readonly tool: string;
+	readonly effect?: StepEffect;
 }
 
 /**
@@ -265,7 +267,6 @@ export function buildRoutineDescription(routine: Pick<IRoutine, 'prompt' | 'skil
 		routine.powers.fix ? 'implement fixes in your worktree' : '',
 		routine.powers.pullRequest ? 'open pull requests' : '',
 		routine.powers.ship && routine.autonomy === 'full' ? 'merge and release' : '',
-		routine.powers.email ? 'send email to the recipients configured on the routine' : '',
 	].filter(Boolean);
 
 	sections.push(`## Autonomy\n\nThis is a scheduled routine: nobody is watching. Decide on your own, never ask a question and finish with a short report of what you did and why. You may: ${allowed.length ? allowed.join('; ') : 'only read and report'}. Do nothing else; when there is nothing worth doing, say so and stop.`);
@@ -367,7 +368,7 @@ export function normalizeFixedSteps(value: unknown): IRoutineFixedStep[] {
 		const tool = typeof entry?.tool === 'string' ? entry.tool.trim() : '';
 
 		if (title && instruction && tool) {
-			steps.push({ title, instruction, tool });
+			steps.push(isStepEffect(entry?.effect) ? { title, instruction, tool, effect: entry.effect } : { title, instruction, tool });
 		}
 	}
 

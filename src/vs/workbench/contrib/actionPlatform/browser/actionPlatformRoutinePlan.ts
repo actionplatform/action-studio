@@ -9,9 +9,9 @@ import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { localize } from '../../../../nls.js';
 import { AutonomyLevel } from '../common/actionPlatformAutonomy.js';
-import { parseEmailRecipients, planHint } from '../common/actionPlatformPlanHint.js';
+import { planHint } from '../common/actionPlatformPlanHint.js';
 import { IRoutineFixedStep, IRoutinePowers, RoutinePlanMode } from '../common/actionPlatformRoutines.js';
-import { effectLabel, STEP_TOOLS } from '../common/actionPlatformStepTools.js';
+import { effectLabel, isStepEffect, STEP_EFFECTS, STEP_TOOLS } from '../common/actionPlatformStepTools.js';
 import { ITask } from '../common/actionPlatformTasks.js';
 import { button, stageLabel } from './actionPlatformMissionControlParts.js';
 
@@ -70,28 +70,7 @@ export function renderPlanPanel(parent: HTMLElement, store: DisposableStore, dra
 
 	append(section, $('.ap-rt-hint')).textContent = planModeHint(draft.planMode);
 
-	const hint = append(section, $('.ap-rt-hint'));
-	const updateHint = () => hint.textContent = planHint(draft.powers, draft.autonomy, parseEmailRecipients(draft.emailText));
-
-	updateHint();
-
-	if (draft.powers.email) {
-		const field = append(section, $('label.ap-rt-field'));
-
-		append(field, $('span.ap-rt-label')).textContent = localize('actionPlatform.routine.emailRecipients', "Email recipients");
-
-		const recipients = append(field, $('textarea')) as HTMLTextAreaElement;
-
-		recipients.value = draft.emailText;
-		recipients.rows = 2;
-		recipients.dataset.focus = 'emailRecipients';
-		recipients.placeholder = localize('actionPlatform.routine.emailRecipientsPlaceholder', "one@example.com, two@example.com");
-		store.add(addDisposableListener(recipients, EventType.INPUT, () => {
-			draft.emailText = recipients.value;
-			updateHint();
-		}));
-		append(field, $('.ap-rt-hint')).textContent = localize('actionPlatform.routine.emailRecipientsHint', "Separate addresses with commas or new lines. Emails go only to these addresses.");
-	}
+	append(section, $('.ap-rt-hint')).textContent = planHint(draft.powers, draft.autonomy);
 
 	renderFixedSteps(section, store, draft, rerender);
 }
@@ -124,7 +103,23 @@ function renderFixedSteps(section: HTMLElement, store: DisposableStore, draft: I
 		tool.value = step.tool;
 		tool.dataset.focus = `step-tool-${index}`;
 		tool.setAttribute('aria-label', localize('actionPlatform.routine.stepToolLabel', "Tool of step {0}", index + 1));
-		store.add(addDisposableListener(tool, EventType.CHANGE, () => draft.fixedSteps[index] = { ...draft.fixedSteps[index], tool: tool.value }));
+		store.add(addDisposableListener(tool, EventType.CHANGE, () => {
+			draft.fixedSteps[index] = { ...draft.fixedSteps[index], tool: tool.value };
+			rerender(`step-tool-${index}`);
+		}));
+
+		if (step.tool === 'agent') {
+			const effect = append(top, $('select')) as HTMLSelectElement;
+
+			for (const entry of STEP_EFFECTS) {
+				effect.add(new Option(effectLabel(entry), entry));
+			}
+
+			effect.value = step.effect ?? 'externalIrreversible';
+			effect.dataset.focus = `step-effect-${index}`;
+			effect.setAttribute('aria-label', localize('actionPlatform.routine.stepEffectLabel', "Effect of step {0}", index + 1));
+			store.add(addDisposableListener(effect, EventType.CHANGE, () => draft.fixedSteps[index] = { ...draft.fixedSteps[index], effect: isStepEffect(effect.value) ? effect.value : undefined }));
+		}
 
 		const remove = button(top, `.ap-rt-icon-btn${codiconClass(Codicon.trash)}`, '', store, () => {
 			draft.fixedSteps.splice(index, 1);

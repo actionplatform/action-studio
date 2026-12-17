@@ -23,7 +23,7 @@ export function reachableEffects(grants: IStepGrants): StepEffect[] {
 		effects.push('externalReversible');
 	}
 
-	if (grants.ship || (grants.email && grants.emailRecipients.length > 0)) {
+	if (grants.ship) {
 		effects.push('externalIrreversible');
 	}
 
@@ -33,15 +33,15 @@ export function reachableEffects(grants: IStepGrants): StepEffect[] {
 /**
  * The effects a routine plan can reach with its permissions and autonomy.
  */
-export function routineReach(powers: IRoutinePowers, autonomy: AutonomyLevel, emailRecipients: readonly string[]): StepEffect[] {
-	return reachableEffects(stepGrants(powers, autonomy, emailRecipients));
+export function routineReach(powers: IRoutinePowers, autonomy: AutonomyLevel): StepEffect[] {
+	return reachableEffects(stepGrants(powers, autonomy));
 }
 
 /**
  * The sentence that tells what the agent can reach with the permissions of a routine.
  */
-export function planHint(powers: IRoutinePowers, autonomy: AutonomyLevel, emailRecipients: readonly string[]): string {
-	const reach = routineReach(powers, autonomy, emailRecipients).map(effectLabel).join('; ');
+export function planHint(powers: IRoutinePowers, autonomy: AutonomyLevel): string {
+	const reach = routineReach(powers, autonomy).map(effectLabel).join('; ');
 
 	return localize('actionPlatform.routine.planHint', "With these permissions the agent can reach: {0}.", reach);
 }

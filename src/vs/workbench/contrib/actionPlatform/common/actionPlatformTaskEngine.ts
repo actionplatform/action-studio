@@ -12,7 +12,6 @@ import { validAskStages } from './actionPlatformNewTaskPipeline.js';
 import { autonomyGates, isRepeatedFailure, taskElapsedMinutes } from './actionPlatformAutonomy.js';
 import { buildBriefing, estimateTokens, IBriefingNote, memorySection, parseContextUpdates } from './actionPlatformBriefing.js';
 import { ITaskDefaults, PermissionPolicy } from './actionPlatformDefaults.js';
-import { redactLine } from './actionPlatformLive.js';
 import { buildStepPlan, capPreset, customStepPrompt, IStepState, ITaskStep, MAX_PLAN_STEPS, stepEffect, stepGrants, stepNeedsApproval, stepRefusal, validatePlan } from './actionPlatformSteps.js';
 import { STEP_TOOLS } from './actionPlatformStepTools.js';
 import { buildReviewPrompt, parseReleaseVersion, parseReviewResult } from './actionPlatformAutomation.js';
@@ -264,15 +263,6 @@ export interface IEngineAgentRequest {
 	readonly policy?: PermissionPolicy;
 }
 
-/**
- * An email a step sends: the recipients always come from the routine configuration.
- */
-export interface IEngineEmail {
-	readonly to: readonly string[];
-	readonly subject: string;
-	readonly body: string;
-}
-
 export interface IEngineAgent {
 	run(request: IEngineAgentRequest, token: CancellationToken): Promise<IEngineAgentRun>;
 	allowOncePattern(call: IToolCall): string;
@@ -316,7 +306,6 @@ export interface IEnginePorts {
 	translate?(cwd: string, title: string, description: string): Promise<{ readonly title: string; readonly description: string } | undefined>;
 	plan?(cwd: string, title: string, description: string): Promise<ITaskPlan | undefined>;
 	planSteps?(cwd: string, prompt: string): Promise<string | undefined>;
-	sendEmail?(email: IEngineEmail): Promise<void>;
 }
 
 export function translationPrompt(title: string, description: string): string {
@@ -972,7 +961,7 @@ export class TaskEngine {
 		const autonomy = task.autonomy ?? this.ports.defaults().autonomy;
 		const auto = task.pipeline?.preset === 'auto';
 		let preset = task.pipeline?.preset ?? capPreset('auto', policy.powers, autonomy);
-		let planned: readonly { title: string; instruction: string; tool: string; inputFrom?: readonly string[] }[] = [];
+		let planned: readonly { title: string; instruction: string; tool: string; effect?: string; inputFrom?: readonly string[] }[] = [];
 		let reason = '';
 
 		if (auto) {
@@ -987,7 +976,7 @@ export class TaskEngine {
 		}
 
 		const steps = buildStepPlan(preset, planned, policy.fixedSteps);
-		const grants = stepGrants(policy.powers, autonomy, policy.emailRecipients);
+		const grants = stepGrants(policy.powers, autonomy);
 		const { refused } = validatePlan(auto ? steps : steps.filter(step => step.kind === 'custom'), grants);
 		const refusedStates: Record<string, IStepState> = Object.fromEntries(refused.map(refusal => [refusal.step.id, { status: 'refused', error: refusal.reason, log: [`Refused: ${refusal.reason}`] }]));
 		const issueRefused = refused.some(refusal => refusal.step.stage === LaneStage.Issue);
@@ -1030,7 +1019,7 @@ export class TaskEngine {
 		}
 
 		const autonomy = task.autonomy ?? this.ports.defaults().autonomy;
-		const grants = stepGrants(task.stepPolicy.powers, autonomy, task.stepPolicy.emailRecipients);
+		const grants = stepGrants(task.stepPolicy.powers, autonomy);
 
 		for (const step of task.plan ?? []) {
 			const state = this.lane(taskId, appId).stepStates?.[step.id];
@@ -1084,9 +1073,8 @@ export class TaskEngine {
 
 		try {
 			const output = await this.stepAgent(taskId, appId, step, token);
-			const result = step.tool === 'email' ? await this.sendStepEmail(taskId, step, output) : output;
 
-			await this.setStep(taskId, appId, step.id, { status: 'done', output: result.slice(0, 8000), finishedAt: Date.now() }, `Done: ${step.title}`);
+			await this.setStep(taskId, appId, step.id, { status: 'done', output: output.slice(0, 8000), finishedAt: Date.now() }, `Done: ${step.title}`);
 		} catch (err) {
 			if (err instanceof TaskEngineError && err.kind === 'user') {
 				await this.setStep(taskId, appId, step.id, { status: 'pending', finishedAt: Date.now() }, `Stopped: ${step.title}`);
@@ -1107,7 +1095,7 @@ export class TaskEngine {
 		const lane = this.lane(taskId, appId);
 		const app = this.app(taskId, appId);
 		const prompt = customStepPrompt(step, this.stepInputs(taskId, appId, step));
-		const result = await this.ports.agent.run({ task, lane, worktree: lane.worktreePath ?? app.repo, repo: app.repo, prompt, policy: step.tool === 'shell' ? undefined : 'strict' }, token);
+		const result = await this.ports.agent.run({ task, lane, worktree: lane.worktreePath ?? app.repo, repo: app.repo, prompt, policy: stepEffect(step) === 'read' ? 'strict' : undefined }, token);
 
 		await this.setLane(taskId, appId, current => ({
 			...current,
@@ -1135,22 +1123,6 @@ export class TaskEngine {
 		}
 
 		return result.resultText;
-	}
-
-	private async sendStepEmail(taskId: string, step: ITaskStep, body: string): Promise<string> {
-		const recipients = this.task(taskId).stepPolicy?.emailRecipients ?? [];
-
-		if (!this.ports.sendEmail) {
-			throw new Error('Email sending is not configured.');
-		}
-
-		if (!recipients.length) {
-			throw new Error('The routine has no email recipients configured.');
-		}
-
-		await this.ports.sendEmail({ to: recipients, subject: redactLine(step.title), body: body.split('\n').map(line => redactLine(line)).join('\n') });
-
-		return `Email sent to ${recipients.length} recipient(s).`;
 	}
 
 	private isAudit(taskId: string): boolean {
