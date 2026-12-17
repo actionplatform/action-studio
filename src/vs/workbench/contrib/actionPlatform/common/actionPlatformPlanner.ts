@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IStepTool } from './actionPlatformStepTools.js';
 import { PipelinePreset } from './actionPlatformTasks.js';
 
 export const PLANNABLE_PRESETS: readonly PipelinePreset[] = ['full', 'testRelease', 'pullRequest', 'agentOnly', 'audit'];
@@ -49,6 +50,69 @@ export function parsePlan(output: string): ITaskPlan | undefined {
 		const preset = PLANNABLE_PRESETS.find(candidate => candidate === value.preset);
 
 		return preset ? { preset, reason: typeof value.reason === 'string' ? value.reason.trim() : '' } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * A plan proposed by the agent: how far the delivery goes and the custom steps around it.
+ */
+export interface IStepPlanProposal {
+	readonly preset?: PipelinePreset;
+	readonly reason: string;
+	readonly steps: readonly { readonly title: string; readonly instruction: string; readonly tool: string; readonly inputFrom?: readonly string[] }[];
+}
+
+const PRESET_LIMITS: readonly PipelinePreset[] = ['audit', 'agentOnly', 'pullRequest', 'testRelease', 'full'];
+
+/**
+ * The prompt that asks the agent to plan a routine task as steps, within the furthest preset its permissions allow.
+ */
+export function planStepsPrompt(title: string, description: string, limit: PipelinePreset, tools: readonly IStepTool[], maxSteps: number): string {
+	const presets = PRESET_LIMITS.slice(0, Math.max(0, PRESET_LIMITS.indexOf(limit)) + 1);
+
+	return [
+		'Plan the task below as steps.',
+		`First choose how far the delivery goes, one of: ${presets.map(preset => `"${preset}"`).join(', ')}. "audit" only reads and reports; the others change code.`,
+		`Then list at most ${maxSteps} extra steps that run after the delivery, each with a title, an instruction and one tool from this catalog:`,
+		...tools.map(tool => `- "${tool.id}": ${tool.label} (effect: ${tool.effect})`),
+		'A step receives the output of the step before it; set "input" to a list of earlier step ids ("agent" for the delivery agent, "step1", "step2"...) to choose other inputs.',
+		'The engine enforces the effect of every tool and refuses any step the routine is not allowed to run, so do not plan around the limits. Email recipients come from the routine configuration: never write addresses.',
+		'Use no extra steps when the delivery alone does the task.',
+		'Reply with JSON only, no code fence and no commentary: {"preset": "...", "reason": "...", "steps": [{"title": "...", "instruction": "...", "tool": "...", "input": ["..."]}]}',
+		'',
+		JSON.stringify({ title, description }),
+	].join('\n');
+}
+
+/**
+ * The step plan in the agent output, or undefined when it holds neither a known preset nor a step.
+ */
+export function parseStepPlan(output: string): IStepPlanProposal | undefined {
+	const start = output.indexOf('{');
+	const end = output.lastIndexOf('}');
+
+	if (start < 0 || end <= start) {
+		return undefined;
+	}
+
+	try {
+		const value = JSON.parse(output.slice(start, end + 1)) as { preset?: unknown; reason?: unknown; steps?: unknown };
+		const preset = PLANNABLE_PRESETS.find(candidate => candidate === value.preset);
+		const steps: { title: string; instruction: string; tool: string; inputFrom?: string[] }[] = [];
+
+		for (const entry of Array.isArray(value.steps) ? value.steps as readonly { title?: unknown; instruction?: unknown; tool?: unknown; input?: unknown }[] : []) {
+			if (typeof entry?.title !== 'string' || !entry.title.trim() || typeof entry.instruction !== 'string' || !entry.instruction.trim()) {
+				continue;
+			}
+
+			const inputFrom = Array.isArray(entry.input) ? entry.input.filter((input): input is string => typeof input === 'string') : undefined;
+
+			steps.push({ title: entry.title.trim(), instruction: entry.instruction.trim(), tool: typeof entry.tool === 'string' ? entry.tool.trim() : '', inputFrom });
+		}
+
+		return preset || steps.length ? { preset, reason: typeof value.reason === 'string' ? value.reason.trim() : '', steps } : undefined;
 	} catch {
 		return undefined;
 	}
