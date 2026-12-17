@@ -323,6 +323,13 @@ export interface IHubItem {
 /**
  * Items printed by `action-platform hub search`: a table (box characters or plain columns) whose first column is the slug.
  */
+export function cliErrorMessage(output: string): string {
+	const lines = output.split('\n').map(line => line.replace(/[\u2500-\u257f|]/g, ' ').trim()).filter(line => /[\p{L}\p{N}]/u.test(line));
+	const error = lines.findIndex(line => /^error\b/i.test(line));
+
+	return (error >= 0 ? lines.slice(error) : lines.slice(-2)).join(' ');
+}
+
 export function parseHubSearch(output: string): IHubItem[] {
 	const items: IHubItem[] = [];
 

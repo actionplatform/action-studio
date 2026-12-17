@@ -15,7 +15,7 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
-import { IHubItem, IRoutine, IRoutineRun, MAX_ROUTINE_RUNS, nextCronRun, nextRoutineId, normalizeRoutine, parseHubSearch, validateRoutine } from '../common/actionPlatformRoutines.js';
+import { cliErrorMessage, IHubItem, IRoutine, IRoutineRun, MAX_ROUTINE_RUNS, nextCronRun, nextRoutineId, normalizeRoutine, parseHubSearch, validateRoutine } from '../common/actionPlatformRoutines.js';
 import { readJsonWithBackup, writeJsonSafely } from '../common/actionPlatformSafeJson.js';
 import { parseSkillFrontmatter } from '../common/actionPlatformSkills.js';
 import { IActionPlatformTaskEngine } from './actionPlatformTaskEngineService.js';
@@ -316,11 +316,13 @@ export class ActionPlatformRoutinesService extends Disposable implements IAction
 		const argv = ['action-platform', 'hub', 'search', '--kind', 'skill', ...query.trim() ? ['--query', query.trim()] : []];
 		const result = await this.engine.runCli(home.fsPath, argv, 60_000);
 
-		if (result.code !== 0) {
-			throw new Error(result.output.trim().split('\n').pop() || localize('actionPlatform.routines.hubFailed', "The hub search failed."));
+		const items = parseHubSearch(result.output);
+
+		if (result.code !== 0 && !items.length) {
+			throw new Error(cliErrorMessage(result.output) || localize('actionPlatform.routines.hubFailed', "The hub search failed."));
 		}
 
-		return parseHubSearch(result.output);
+		return items;
 	}
 
 	async installFromHub(slug: string): Promise<void> {
@@ -328,7 +330,7 @@ export class ActionPlatformRoutinesService extends Disposable implements IAction
 		const result = await this.engine.runCli(home.fsPath, ['action-platform', 'hub', 'install', slug, '--yes', '--force'], 120_000);
 
 		if (result.code !== 0) {
-			throw new Error(result.output.trim().split('\n').pop() || localize('actionPlatform.routines.hubInstallFailed', "The install failed."));
+			throw new Error(cliErrorMessage(result.output) || localize('actionPlatform.routines.hubInstallFailed', "The install failed."));
 		}
 	}
 }
