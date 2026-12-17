@@ -30,7 +30,6 @@
 
 .ap-rt .ap-rt-detail {
 	padding: 22px 28px 32px;
-	max-width: 1280px;
 	box-sizing: border-box;
 }
 
@@ -233,6 +232,12 @@
 	background: var(--vscode-button-background);
 	color: var(--vscode-button-foreground);
 	font-weight: 600;
+}
+
+.ap-rt .ap-rt-btn .codicon {
+	flex: none;
+	color: inherit;
+	font-weight: normal;
 }
 
 .ap-rt .ap-rt-btn.primary:hover:not(:disabled) {
