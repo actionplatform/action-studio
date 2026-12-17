@@ -19,6 +19,18 @@ export function effectRank(effect: StepEffect): number {
 	return STEP_EFFECTS.indexOf(effect);
 }
 
+/**
+ * The short name of an effect for badges and hints.
+ */
+export function effectLabel(effect: StepEffect): string {
+	switch (effect) {
+		case 'read': return localize('actionPlatform.stepEffect.read', "read");
+		case 'local': return localize('actionPlatform.stepEffect.local', "local");
+		case 'externalReversible': return localize('actionPlatform.stepEffect.externalReversible', "external, reversible");
+		case 'externalIrreversible': return localize('actionPlatform.stepEffect.externalIrreversible', "external, irreversible");
+	}
+}
+
 export function isStepEffect(value: unknown): value is StepEffect {
 	return STEP_EFFECTS.some(effect => effect === value);
 }
