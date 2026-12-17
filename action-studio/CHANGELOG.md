@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.21]
+
+### Fixed
+- The Run Now icon is visible on primary buttons, the Routines and Tasks pages use the full editor width, Workspaces app names get more room and hide secondary columns earlier, and the task applications table no longer draws the app name over its facts.
+
 ## [1.150.0-action.20]
 
 ### Fixed
