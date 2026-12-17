@@ -11,8 +11,21 @@ Action Studio is Visual Studio Code with the Action Platform built into the core
 - **Platform built in.** Sign in with the device flow, a token or your CLI login, then browse every organization, project and app. Clone and sync apps into named project workspaces.
 - **Tasks that run local agents.** Describe the outcome or pick an existing issue. Claude Code, Codex, Gemini CLI or GitHub Copilot CLI work in an isolated git worktree and the engine drives the whole delivery.
 - **Mission control.** One page per task with the pipeline of every app, structured live log with Markdown and ANSI colors, token usage and cost, a stage inspector and a review queue.
+- **Dynamic steps.** The planner turns every action a task or routine asks for into a step, such as sending an email, running a command or reading a file. Each step shows its effect, asks for approval according to the autonomy level and keeps its own log. The agent decides how to carry it out with its own tools.
+- **Routines.** Scheduled or triggered work with skills from the Hub, permissions, an Auto or Fixed plan, fixed steps that always run and a history of every run.
+- **Live.** Tasks and routine runs sync to the Action Platform web app, with secrets redacted before they leave the machine.
 - **Guardrails.** Tests and quality checks before every push, automatic retries on failing CI, an automatic review of the pull request, a loop guard for agents, an optional token budget and an autonomous mode.
 - **Everything native.** Plain DOM contributions in the VS Code core. No extensions, no webviews, no Copilot and no Microsoft online services.
+
+## Screens
+
+![Task details](docs/images/task-detail.png)
+
+![Dynamic steps](docs/images/task-steps.png)
+
+![Pipeline presets](docs/images/new-task-pipeline.png)
+
+![Routine](docs/images/routine.png)
 
 ## How a task flows
 
