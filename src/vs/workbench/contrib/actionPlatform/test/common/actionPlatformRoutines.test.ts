@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ITask, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
-import { cronFromSpec, effectivePowers, groupAppChoices, routineSearchMatches, specFromCron, buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, routineProblems, validateRoutine } from '../../common/actionPlatformRoutines.js';
+import { cliErrorMessage, cronFromSpec, effectivePowers, groupAppChoices, routineSearchMatches, specFromCron, buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, routineProblems, validateRoutine } from '../../common/actionPlatformRoutines.js';
 
 suite('ActionPlatform routines', () => {
 
@@ -115,6 +115,11 @@ suite('ActionPlatform routines', () => {
 			{ slug: 'git-flow', version: '0.2.1', description: 'Branch rules' },
 		]);
 		assert.deepStrictEqual(parseHubSearch(''), []);
+	});
+
+	test('cli error message skips table borders and keeps wrapped errors', () => {
+		assert.strictEqual(cliErrorMessage('error: 400: this token spans every organization: send X-Organization: <id or \nslug>\n'), 'error: 400: this token spans every organization: send X-Organization: <id or slug>');
+		assert.strictEqual(cliErrorMessage('boom\n\u2514\u2500\u2500\u2500\u2500\u2518\n'), 'boom');
 	});
 
 	const laneTask = (status: 'running' | 'waiting' | 'done', archived = false): ITask => ({ id: 'T-1', schemaVersion: TASK_SCHEMA_VERSION, title: 't', description: 'd', organizationId: 'o', projectId: 'p', apps: [{ appId: 'a', appName: 'A', stage: 'agent', status, provider: 'claude' } as unknown as ITask['apps'][number]], state: TaskState.Running, createdAt: 1, updatedAt: 1, createdBy: 'routine:R-1', defaultsSnapshot: {}, archived });
