@@ -36,6 +36,14 @@ function reasonText(resolution: ICliResolution): string | undefined {
 			return localize('actionPlatform.cli.reason.unknownVersion', "The action-platform CLI on PATH did not report a version. Agent MCP and local release and deploy are disabled.");
 		case 'missing':
 			return localize('actionPlatform.cli.reason.missing', "The action-platform CLI is not installed. Install it with \"pipx install action-platform\" or run \"Install Pinned Action Platform CLI\".");
+		case 'fallback':
+			return resolution.missingFeatures?.length
+				? localize('actionPlatform.cli.reason.fallbackDegraded', "Using the older action-platform CLI {0} because the pinned version could not be installed. It lacks {1}, so those features are off.", resolution.version ?? '?', resolution.missingFeatures.join(', '))
+				: localize('actionPlatform.cli.reason.fallback', "Using the older action-platform CLI {0} because the pinned version could not be installed.", resolution.version ?? '?');
+		case 'latest':
+			return localize('actionPlatform.cli.reason.latest', "Using the latest action-platform CLI {0}, a newer version that this Studio was not tested with, because the pinned and fallback versions could not be installed.", resolution.version ?? '?');
+		case 'capable':
+			return localize('actionPlatform.cli.reason.capable', "Using the action-platform CLI {0} on PATH: it is outside the tested range but supports Hub and Live.", resolution.version ?? '?');
 		default:
 			return undefined;
 	}
@@ -59,6 +67,14 @@ function describeCliResolution(resolution: ICliResolution): string {
 	const parts = [summary, reasonText(resolution), installText(resolution)];
 
 	return parts.filter(Boolean).join(' ');
+}
+
+async function installAndReport(platform: IActionPlatformService, notificationService: INotificationService): Promise<void> {
+	notificationService.info(localize('actionPlatform.cli.installing', "Installing the pinned Action Platform CLI..."));
+
+	const resolution = await platform.installCli();
+
+	notificationService.notify({ severity: cliFeaturesEnabled(resolution) ? Severity.Info : Severity.Warning, message: describeCliResolution(resolution) });
 }
 
 class ActionPlatformCliStatusContribution extends Disposable implements IWorkbenchContribution {
@@ -102,7 +118,7 @@ class ActionPlatformCliStatusContribution extends Disposable implements IWorkben
 			this.warned = true;
 			this.notificationService.prompt(Severity.Warning, describeCliResolution(resolution), [{
 				label: localize('actionPlatform.cli.install', "Install Pinned CLI"),
-				run: () => this.platform.installCli(),
+				run: () => installAndReport(this.platform, this.notificationService),
 			}]);
 		}
 	}
@@ -119,10 +135,7 @@ registerAction2(class extends Action2 {
 		const platform = accessor.get(IActionPlatformService);
 		const notificationService = accessor.get(INotificationService);
 
-		notificationService.info(localize('actionPlatform.cli.installing', "Installing the pinned Action Platform CLI..."));
-		const resolution = await platform.installCli();
-
-		notificationService.notify({ severity: resolution.source === 'pinned' ? Severity.Info : Severity.Warning, message: describeCliResolution(resolution) });
+		await installAndReport(platform, notificationService);
 	}
 });
 
