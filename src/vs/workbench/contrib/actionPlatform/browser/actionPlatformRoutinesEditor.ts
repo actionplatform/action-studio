@@ -33,10 +33,13 @@ import { EditorInput } from '../../../common/editor/editorInput.js';
 import { IEditorGroup } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { AUTONOMY_LEVELS, AutonomyLevel } from '../common/actionPlatformAutonomy.js';
-import { cronFromSpec, DEFAULT_MAX_TASKS, DEFAULT_POWERS, effectivePowers, IAppChoice, IRoutine, IRoutinePowers, IRoutineRun, IScheduleSpec, nextCronRun, parseCron, routineProblems, RoutineProblem, routineStatus, RoutineSkill, routineTasks, SCHEDULE_FREQUENCIES, ScheduleFrequency, specFromCron } from '../common/actionPlatformRoutines.js';
+import { parseEmailRecipients } from '../common/actionPlatformPlanHint.js';
+import { cronFromSpec, DEFAULT_MAX_TASKS, DEFAULT_POWERS, effectivePowers, IAppChoice, IRoutine, IRoutineFixedStep, IRoutinePowers, IRoutineRun, IScheduleSpec, nextCronRun, parseCron, routineProblems, RoutinePlanMode, RoutineProblem, routineStatus, RoutineSkill, routineTasks, SCHEDULE_FREQUENCIES, ScheduleFrequency, specFromCron } from '../common/actionPlatformRoutines.js';
+import { ITask } from '../common/actionPlatformTasks.js';
 import { ActionPlatformTaskInput } from './actionPlatformMissionControlEditor.js';
 import { button } from './actionPlatformMissionControlParts.js';
 import { missingAppId, renderAppsPicker } from './actionPlatformRoutineApps.js';
+import { renderPlanPanel, renderRunPlans } from './actionPlatformRoutinePlan.js';
 import { displayState, nextRunSentence, scheduleLabel, statusLabel, summaryLine } from './actionPlatformRoutineParts.js';
 import { IActionPlatformRoutineRunner } from './actionPlatformRoutineRunner.js';
 import { renderSkillsSection, SkillsUiState } from './actionPlatformRoutineSkills.js';
@@ -62,6 +65,9 @@ interface IDraft {
 	powers: IRoutinePowers;
 	maxTasks: number;
 	skipIfActive: boolean;
+	planMode: RoutinePlanMode;
+	fixedSteps: IRoutineFixedStep[];
+	emailText: string;
 }
 
 /**
@@ -102,11 +108,11 @@ export class ActionPlatformRoutineInput extends EditorInput {
 }
 
 function emptyDraft(): IDraft {
-	return { id: undefined, name: '', prompt: '', cron: '0 2 * * *', appKeys: [], skills: [], autonomy: 'safe', powers: DEFAULT_POWERS, maxTasks: DEFAULT_MAX_TASKS, skipIfActive: true };
+	return { id: undefined, name: '', prompt: '', cron: '0 2 * * *', appKeys: [], skills: [], autonomy: 'safe', powers: DEFAULT_POWERS, maxTasks: DEFAULT_MAX_TASKS, skipIfActive: true, planMode: 'auto', fixedSteps: [], emailText: '' };
 }
 
 function draftOf(routine: IRoutine): IDraft {
-	return { id: routine.id, name: routine.name, prompt: routine.prompt, cron: routine.cron, appKeys: [...routine.appKeys], skills: [...routine.skills], autonomy: routine.autonomy, powers: routine.powers, maxTasks: routine.maxTasks, skipIfActive: routine.skipIfActive };
+	return { id: routine.id, name: routine.name, prompt: routine.prompt, cron: routine.cron, appKeys: [...routine.appKeys], skills: [...routine.skills], autonomy: routine.autonomy, powers: routine.powers, maxTasks: routine.maxTasks, skipIfActive: routine.skipIfActive, planMode: routine.planMode ?? 'fixed', fixedSteps: (routine.fixedSteps ?? []).map(step => ({ ...step })), emailText: (routine.emailRecipients ?? []).join('\n') };
 }
 
 function autonomyHint(level: AutonomyLevel): string {
@@ -472,6 +478,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			may.fix ? localize('actionPlatform.routine.mayFix', "Implement fixes in a worktree") : '',
 			may.pullRequest ? localize('actionPlatform.routine.mayPr', "Open pull requests") : '',
 			may.ship ? localize('actionPlatform.routine.mayShip', "Merge and release") : '',
+			may.email ? localize('actionPlatform.routine.mayEmail', "Send email") : '',
 		].filter(Boolean);
 
 		append(autonomy, $('.ap-rt-muted')).textContent = allowed.length ? allowed.join(', ') : localize('actionPlatform.routine.readOnly', "Reads and reports only.");
@@ -482,6 +489,14 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			append(warning, $(`span${ThemeIcon.asCSSSelector(Codicon.warning)}`)).setAttribute('aria-hidden', 'true');
 			append(warning, $('span')).textContent = may.ship ? localize('actionPlatform.routine.fullShipWarning', "Merges and releases to production without asking. Use on trusted apps only.") : localize('actionPlatform.routine.fullNoShipWarning', "Full autonomy, with merge and release turned off.");
 		}
+
+		const plan = row(localize('actionPlatform.routine.plan', "Plan"));
+
+		plan.textContent = summaryLine(
+			routine.planMode === 'auto' ? localize('actionPlatform.routine.planAutoValue', "The agent plans each run") : localize('actionPlatform.routine.planFixedValue', "Fixed pipeline"),
+			routine.fixedSteps?.length ? localize('actionPlatform.routine.fixedStepsValue', "{0} fixed steps", routine.fixedSteps.length) : undefined,
+			routine.emailRecipients?.length ? localize('actionPlatform.routine.recipientsValue', "{0} email recipients", routine.emailRecipients.length) : undefined,
+		);
 
 		row(localize('actionPlatform.routine.limits', "Limits")).textContent = summaryLine(localize('actionPlatform.routine.maxTasksValue', "Max {0} tasks per run", routine.maxTasks), routine.skipIfActive ? localize('actionPlatform.routine.skipActive', "Skip if the last run is active") : undefined);
 	}
@@ -574,6 +589,8 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 
 				chip.title = localize('actionPlatform.routine.openTask', "Open {0}", taskId);
 			}
+
+			renderRunPlans(body, run.taskIds.map(taskId => this.tasks.get(taskId)).filter((task): task is ITask => !!task?.plan?.length));
 		}
 	}
 
@@ -691,6 +708,10 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		this.renderSchedule(side, store);
 		this.renderAutonomy(side, store);
 		this.renderPermissions(side, store);
+		renderPlanPanel(side, store, draft, focus => {
+			this.pendingFocus = focus;
+			this.render();
+		});
 		this.renderLimits(side, store);
 		append(scroll, $('.ap-rt-scroll-end'));
 
@@ -729,7 +750,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			trigger.classList.add('busy');
 			trigger.setAttribute('aria-busy', 'true');
 
-			const fields = { name: draft.name.trim(), prompt: draft.prompt, cron: draft.cron.trim(), appKeys: draft.appKeys, skills: draft.skills, autonomy: draft.autonomy, powers: effectivePowers(draft.powers, draft.autonomy), maxTasks: draft.maxTasks, skipIfActive: draft.skipIfActive };
+			const fields = { name: draft.name.trim(), prompt: draft.prompt, cron: draft.cron.trim(), appKeys: draft.appKeys, skills: draft.skills, autonomy: draft.autonomy, powers: effectivePowers(draft.powers, draft.autonomy), maxTasks: draft.maxTasks, skipIfActive: draft.skipIfActive, planMode: draft.planMode, fixedSteps: draft.fixedSteps, emailRecipients: parseEmailRecipients(draft.emailText) };
 
 			try {
 				const saved = existing
@@ -986,6 +1007,7 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			['fix', localize('actionPlatform.routine.mayFix', "Implement fixes in a worktree")],
 			['pullRequest', localize('actionPlatform.routine.mayPr', "Open pull requests")],
 			['ship', localize('actionPlatform.routine.mayShip', "Merge and release")],
+			['email', localize('actionPlatform.routine.mayEmail', "Send email")],
 		];
 
 		for (const [key, label] of powers) {
@@ -996,7 +1018,12 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 			box.type = 'checkbox';
 			box.checked = locked ? false : draft.powers[key] === true;
 			box.disabled = locked;
-			store.add(addDisposableListener(box, EventType.CHANGE, () => draft.powers = { ...draft.powers, [key]: box.checked }));
+			box.dataset.focus = `power-${key}`;
+			store.add(addDisposableListener(box, EventType.CHANGE, () => {
+				draft.powers = { ...draft.powers, [key]: box.checked };
+				this.pendingFocus = `power-${key}`;
+				this.render();
+			}));
 			append(row, $('span')).textContent = label;
 
 			if (locked) {
