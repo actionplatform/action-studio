@@ -34,6 +34,7 @@ import {
 	initiativeSiblingLanes,
 	validateLaneOrder,
 } from '../common/actionPlatformTasks.js';
+import { IStepPolicy } from '../common/actionPlatformSteps.js';
 
 export const IActionPlatformTasksService = createDecorator<IActionPlatformTasksService>('actionPlatformTasks');
 
@@ -50,6 +51,7 @@ export interface INewTask {
 	readonly pipeline?: ITaskPipeline;
 	readonly autonomy?: AutonomyLevel;
 	readonly initiativeId?: string;
+	readonly stepPolicy?: IStepPolicy;
 }
 
 export interface ITaskEventRecord {
@@ -57,6 +59,7 @@ export interface ITaskEventRecord {
 	readonly appId?: string;
 	readonly kind: string;
 	readonly text: string;
+	readonly stepId?: string;
 }
 
 /**
@@ -212,6 +215,7 @@ export class ActionPlatformTasksService extends Disposable implements IActionPla
 			issue: input.issue,
 			pipeline: input.pipeline,
 			autonomy: input.autonomy,
+			stepPolicy: input.stepPolicy,
 			archived: false,
 		};
 
