@@ -13,14 +13,12 @@ import { URI } from '../../../../base/common/uri.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { localize } from '../../../../nls.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
-import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
 import { IEnvironmentService } from '../../../../platform/environment/common/environment.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
-import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
 import { ActionPlatformSettings } from '../common/actionPlatform.js';
@@ -55,7 +53,6 @@ export interface ILiveTransport {
 	push(cwd: string, batch: ILiveBatch): Promise<LivePushResult>;
 }
 
-const ACKNOWLEDGED_KEY = 'actionPlatform.live.acknowledged';
 const FLUSH_MS = 1000;
 const LOG_FLUSH_MS = 500;
 const PERSIST_MS = 2000;
@@ -162,8 +159,6 @@ class ActionPlatformLivePublisher extends Disposable implements IActionPlatformL
 		@IFileService private readonly fileService: IFileService,
 		@IEnvironmentService environmentService: IEnvironmentService,
 		@IProductService private readonly productService: IProductService,
-		@IStorageService private readonly storageService: IStorageService,
-		@IDialogService private readonly dialogService: IDialogService,
 		@IPathService private readonly pathService: IPathService,
 		@ILogService private readonly logService: ILogService,
 	) {
@@ -208,29 +203,7 @@ class ActionPlatformLivePublisher extends Disposable implements IActionPlatformL
 	}
 
 	async setEnabled(value: boolean): Promise<void> {
-		if (value && !await this.acknowledge()) {
-			return;
-		}
-
 		await this.configurationService.updateValue(ActionPlatformSettings.LiveEnabled, value);
-	}
-
-	private async acknowledge(): Promise<boolean> {
-		if (this.storageService.getBoolean(ACKNOWLEDGED_KEY, StorageScope.APPLICATION, false)) {
-			return true;
-		}
-
-		const { confirmed } = await this.dialogService.confirm({
-			message: localize('actionPlatform.live.confirmTitle', "Show Your Tasks and Routines on the Web?"),
-			detail: localize('actionPlatform.live.confirmDetail', "Action Studio sends the title, stage, result, links and log lines of your tasks, and the name, schedule and skill names of your routines, to your Action Platform server. Log lines are cleaned of secrets and local folders first. Prompts, skill bodies, files and environment variables are never sent. Who sees it on the web is set per project in Live, Visibility."),
-			primaryButton: localize('actionPlatform.live.confirmButton', "Turn On"),
-		});
-
-		if (confirmed) {
-			this.storageService.store(ACKNOWLEDGED_KEY, true, StorageScope.APPLICATION, StorageTarget.USER);
-		}
-
-		return confirmed;
 	}
 
 	private apply(): void {
@@ -242,12 +215,6 @@ class ActionPlatformLivePublisher extends Disposable implements IActionPlatformL
 	}
 
 	private async begin(): Promise<void> {
-		if (!await this.acknowledge()) {
-			await this.configurationService.updateValue(ActionPlatformSettings.LiveEnabled, false);
-
-			return;
-		}
-
 		await Promise.all([this.tasks.ready, this.routines.ready]);
 		this.home = (await this.pathService.userHome()).fsPath;
 		await this.fileService.createFolder(this.folder).catch(() => undefined);

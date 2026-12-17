@@ -109,7 +109,7 @@ configurationRegistry.registerConfiguration({
 		},
 		[ActionPlatformSettings.LiveEnabled]: {
 			type: 'boolean',
-			default: false,
+			default: true,
 			scope: ConfigurationScope.APPLICATION,
 			markdownDescription: localize('actionPlatform.liveEnabled', "Show the tasks and routines of this machine on the web in Action Platform, in real time. Titles, stages, results, links and cleaned log lines are sent. Prompts, skill bodies, files and environment variables are never sent. Who sees it is set per project in Live, Visibility.")
 		},

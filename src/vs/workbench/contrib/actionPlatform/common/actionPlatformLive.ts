@@ -124,14 +124,15 @@ export function currentLiveStage(lanes: readonly ITaskApp[]): { readonly stage: 
 }
 
 export function liveOutcome(state: TaskState, previous: LiveOutcome | undefined): LiveOutcome | undefined {
-	if (previous) {
+	if (previous && !(previous === 'cancelled' && (state === TaskState.Running || state === TaskState.Waiting || state === TaskState.ReadyForReview))) {
 		return previous;
 	}
 
 	switch (state) {
 		case TaskState.Done: return 'done';
 		case TaskState.Failed: return 'failed';
-		case TaskState.Archived: return 'cancelled';
+		case TaskState.Archived:
+		case TaskState.Blocked: return 'cancelled';
 		default: return undefined;
 	}
 }
@@ -279,7 +280,9 @@ export function taskEvents(previous: ILiveTaskSnapshot | undefined, task: ITask,
 		events.push({ type: 'task.created', at: now, app, data: { task_id: task.id, title: redactLine(task.title, context), source: taskSource(task), app_names: task.apps.map(lane => lane.appName) } });
 	}
 
-	if (!previous || previous.stage !== current.stage || previous.stageStatus !== current.status) {
+	const reopened = !!previous?.finished && !outcome;
+
+	if (!previous || reopened || previous.stage !== current.stage || previous.stageStatus !== current.status) {
 		events.push({ type: 'task.stage', at: now, app, data: { task_id: task.id, stage: current.stage, status: current.status } });
 	}
 
