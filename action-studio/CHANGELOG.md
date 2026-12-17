@@ -4,6 +4,8 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.27]
+
 ### Fixed
 - The pinned Action Platform CLI install no longer gives up when neither uv nor Python is installed: it tries uv, every usable Python (skipping the Windows Store stub), pipx, then downloads a checksum-verified standalone uv that brings its own Python. If the pinned version cannot be installed it falls back to older versions from product.json, then to the latest published release when it supports Hub and Live, and reports which features are off or that an untested version runs. Every failure reason is shown in the CLI status (#98).
 
