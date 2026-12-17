@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.20]
+
+### Fixed
+- The Hub tab in the routine form shows the real CLI error instead of a table border, and keeps the results when the table parsed.
+
 ## [1.150.0-action.19]
 
 ### Changed
