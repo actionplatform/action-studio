@@ -740,9 +740,17 @@
 
 .action-platform-tasks.ap-td .ap-td-lane-name {
 	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
+}
+
+.action-platform-tasks.ap-td .ap-td-lane-toggle {
+	overflow: hidden;
 }
 
 .action-platform-tasks.ap-td .ap-td-lane-facts {
+	display: none;
 	color: var(--ap-muted);
 	font-size: 12px;
 	white-space: nowrap;
