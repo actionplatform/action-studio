@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+- Dynamic task steps: the planner proposes steps for a task from a closed tool catalog (read, shell, email, webhook), each with an effect (read, local, external reversible, external irreversible) checked against the routine permissions and autonomy.
+- Routines accept `planMode` (fixed or auto), fixed steps that always run, email recipients and a Send email permission. New routines default to auto.
+- Each step keeps its own status, output and log; steps needing approval pause the lane.
+
 ## [1.150.0-action.23]
 
 ### Fixed

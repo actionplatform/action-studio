@@ -12,6 +12,7 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { buildPipeline } from '../common/actionPlatformNewTaskPipeline.js';
 import { buildRoutineDescription, IRoutine, IRoutineRun, isRoutineDue, ROUTINE_CREATED_BY, routineHasActiveTask, routinePipelinePreset, routineTaskTitle } from '../common/actionPlatformRoutines.js';
+import { IStepPolicy } from '../common/actionPlatformSteps.js';
 import { draftLane } from '../common/actionPlatformTasks.js';
 import { IActionPlatformRoutines } from './actionPlatformRoutinesService.js';
 import { IActionPlatformAgentDetection } from './actionPlatformQuickSetup.js';
@@ -129,7 +130,9 @@ class ActionPlatformRoutineRunner extends Disposable implements IActionPlatformR
 		const provider = defaults.provider ?? 'claude';
 		const model = defaults.models[provider];
 		const description = buildRoutineDescription(routine);
-		const pipeline = buildPipeline(routinePipelinePreset(routine.powers, routine.autonomy));
+		const auto = routine.planMode === 'auto';
+		const pipeline = buildPipeline(auto ? 'auto' : routinePipelinePreset(routine.powers, routine.autonomy));
+		const stepPolicy: IStepPolicy | undefined = auto || routine.fixedSteps?.length ? { powers: routine.powers, emailRecipients: routine.emailRecipients ?? [], fixedSteps: routine.fixedSteps ?? [] } : undefined;
 		const created: string[] = [];
 
 		for (const apps of [...byProject.values()].slice(0, routine.maxTasks)) {
@@ -144,6 +147,7 @@ class ActionPlatformRoutineRunner extends Disposable implements IActionPlatformR
 				createIssue: routine.powers.issues,
 				pipeline,
 				autonomy: routine.autonomy,
+				stepPolicy,
 			});
 
 			created.push(task.id);

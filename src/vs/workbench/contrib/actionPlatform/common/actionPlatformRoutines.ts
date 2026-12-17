@@ -19,7 +19,22 @@ export interface IRoutinePowers {
 	readonly fix: boolean;
 	readonly pullRequest: boolean;
 	readonly ship: boolean;
+	readonly email?: boolean;
 }
+
+/**
+ * A step a routine adds to every plan, after the steps the agent chose.
+ */
+export interface IRoutineFixedStep {
+	readonly title: string;
+	readonly instruction: string;
+	readonly tool: string;
+}
+
+/**
+ * How a routine run is planned: `fixed` keeps the pipeline its permissions allow, `auto` lets the agent build the steps.
+ */
+export type RoutinePlanMode = 'fixed' | 'auto';
 
 export interface IRoutineRun {
 	readonly at: number;
@@ -47,6 +62,9 @@ export interface IRoutine {
 	readonly createdAt: number;
 	readonly updatedAt: number;
 	readonly archived: boolean;
+	readonly planMode?: RoutinePlanMode;
+	readonly fixedSteps?: readonly IRoutineFixedStep[];
+	readonly emailRecipients?: readonly string[];
 }
 
 export interface ISchedulePreset {
@@ -61,7 +79,7 @@ export const SCHEDULE_PRESETS: readonly ISchedulePreset[] = [
 	{ id: 'weekly', cron: '0 8 * * 1' },
 ];
 
-export const DEFAULT_POWERS: IRoutinePowers = { issues: true, fix: true, pullRequest: true, ship: false };
+export const DEFAULT_POWERS: IRoutinePowers = { issues: true, fix: true, pullRequest: true, ship: false, email: false };
 
 export function nextRoutineId(existing: readonly string[]): string {
 	const max = existing.reduce((current, id) => {
@@ -247,6 +265,7 @@ export function buildRoutineDescription(routine: Pick<IRoutine, 'prompt' | 'skil
 		routine.powers.fix ? 'implement fixes in your worktree' : '',
 		routine.powers.pullRequest ? 'open pull requests' : '',
 		routine.powers.ship && routine.autonomy === 'full' ? 'merge and release' : '',
+		routine.powers.email ? 'send email to the recipients configured on the routine' : '',
 	].filter(Boolean);
 
 	sections.push(`## Autonomy\n\nThis is a scheduled routine: nobody is watching. Decide on your own, never ask a question and finish with a short report of what you did and why. You may: ${allowed.length ? allowed.join('; ') : 'only read and report'}. Do nothing else; when there is nothing worth doing, say so and stop.`);
@@ -311,7 +330,48 @@ export function normalizeRoutine(value: Partial<IRoutine> & Pick<IRoutine, 'id' 
 		createdAt: value.createdAt ?? Date.now(),
 		updatedAt: value.updatedAt ?? Date.now(),
 		archived: value.archived === true,
+		planMode: value.planMode === 'auto' ? 'auto' : 'fixed',
+		fixedSteps: normalizeFixedSteps(value.fixedSteps),
+		emailRecipients: normalizeEmailRecipients(value.emailRecipients),
 	};
+}
+
+const EMAIL_ADDRESS = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+
+/**
+ * The valid, distinct email addresses of a list, trimmed and lower-cased.
+ */
+export function normalizeEmailRecipients(value: unknown): string[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+
+	const addresses = value.filter((entry): entry is string => typeof entry === 'string').map(entry => entry.trim().toLowerCase()).filter(entry => EMAIL_ADDRESS.test(entry));
+
+	return [...new Set(addresses)];
+}
+
+/**
+ * The fixed steps of a list that have a title, an instruction and a tool, trimmed.
+ */
+export function normalizeFixedSteps(value: unknown): IRoutineFixedStep[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+
+	const steps: IRoutineFixedStep[] = [];
+
+	for (const entry of value as readonly Partial<Record<keyof IRoutineFixedStep, unknown>>[]) {
+		const title = typeof entry?.title === 'string' ? entry.title.trim() : '';
+		const instruction = typeof entry?.instruction === 'string' ? entry.instruction.trim() : '';
+		const tool = typeof entry?.tool === 'string' ? entry.tool.trim() : '';
+
+		if (title && instruction && tool) {
+			steps.push({ title, instruction, tool });
+		}
+	}
+
+	return steps;
 }
 
 export interface IHubItem {

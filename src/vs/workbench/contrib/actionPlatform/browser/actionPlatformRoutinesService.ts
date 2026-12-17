@@ -192,6 +192,7 @@ export class ActionPlatformRoutinesService extends Disposable implements IAction
 		const now = Date.now();
 		const routine = normalizeRoutine({
 			...input,
+			planMode: input.planMode ?? 'auto',
 			id: nextRoutineId([...this.byId.keys()]),
 			runs: [],
 			createdAt: now,

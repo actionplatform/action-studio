@@ -7,6 +7,8 @@ import { localize } from '../../../../nls.js';
 import { AgentCliId } from '../../../../platform/actionPlatformRequest/common/actionPlatformAgentProcess.js';
 import { AutonomyLevel } from './actionPlatformAutonomy.js';
 import { ITaskDefaults } from './actionPlatformDefaults.js';
+import { IStepPolicy, IStepState, ITaskStep } from './actionPlatformSteps.js';
+import { isStepEffect } from './actionPlatformStepTools.js';
 
 export const TASK_SCHEMA_VERSION = 2;
 
@@ -130,6 +132,7 @@ export interface ITaskApp {
 	readonly pendingPermission?: IPendingPermission;
 	readonly sessionId?: string;
 	readonly approvedGates?: readonly LaneStage[];
+	readonly stepStates?: Readonly<Record<string, IStepState>>;
 }
 
 export interface ITask {
@@ -151,6 +154,8 @@ export interface ITask {
 	readonly autonomy?: AutonomyLevel;
 	readonly defaultsSnapshot: Partial<ITaskDefaults>;
 	readonly archived: boolean;
+	readonly plan?: readonly ITaskStep[];
+	readonly stepPolicy?: IStepPolicy;
 }
 
 /**
@@ -404,9 +409,38 @@ export function migrateTask(input: unknown): IMigrationResult {
 		return { task: undefined, readOnly: false };
 	}
 
-	const task = raw as unknown as ITask;
+	const task = normalizeSteps(raw as unknown as ITask);
 
 	return { task: { ...task, state: deriveTaskState(task) }, readOnly: false };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isStoredStep(value: unknown): value is ITaskStep {
+	return isRecord(value) && typeof value.id === 'string' && typeof value.title === 'string' && (value.kind === 'builtin' || value.kind === 'custom') && isStepEffect(value.effect);
+}
+
+/**
+ * Drops malformed step data from a stored task; a task without a plan is returned as it is.
+ */
+function normalizeSteps(task: ITask): ITask {
+	const raw = task as unknown as RawTask;
+
+	if (raw.plan === undefined && raw.stepPolicy === undefined && task.apps.every(lane => (lane as unknown as RawTask).stepStates === undefined)) {
+		return task;
+	}
+
+	const plan = Array.isArray(raw.plan) ? raw.plan.filter(isStoredStep) : undefined;
+	const policy = isRecord(raw.stepPolicy) && isRecord(raw.stepPolicy.powers) ? task.stepPolicy : undefined;
+	const apps = task.apps.map(lane => {
+		const states = (lane as unknown as RawTask).stepStates;
+
+		return states === undefined || isRecord(states) ? lane : { ...lane, stepStates: undefined };
+	});
+
+	return { ...task, plan, stepPolicy: policy && { powers: policy.powers, emailRecipients: Array.isArray(policy.emailRecipients) ? policy.emailRecipients : [], fixedSteps: Array.isArray(policy.fixedSteps) ? policy.fixedSteps : [] }, apps };
 }
 
 export interface ITaskQuery {

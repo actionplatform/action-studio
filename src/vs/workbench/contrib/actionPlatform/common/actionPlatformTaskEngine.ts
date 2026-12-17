@@ -7,11 +7,14 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { IWorktreeEntry } from '../../../../platform/actionPlatformRequest/common/actionPlatformGit.js';
 import { IAgentUsage, IToolCall } from './actionPlatformAgents.js';
-import { auditComment, auditProblems, auditReport, auditSection, ITaskPlan, parseAuditFindings } from './actionPlatformPlanner.js';
+import { auditComment, auditProblems, auditReport, auditSection, ITaskPlan, parseAuditFindings, parseStepPlan, planStepsPrompt } from './actionPlatformPlanner.js';
 import { validAskStages } from './actionPlatformNewTaskPipeline.js';
 import { autonomyGates, isRepeatedFailure, taskElapsedMinutes } from './actionPlatformAutonomy.js';
 import { buildBriefing, estimateTokens, IBriefingNote, memorySection, parseContextUpdates } from './actionPlatformBriefing.js';
-import { ITaskDefaults } from './actionPlatformDefaults.js';
+import { ITaskDefaults, PermissionPolicy } from './actionPlatformDefaults.js';
+import { redactLine } from './actionPlatformLive.js';
+import { buildStepPlan, capPreset, customStepPrompt, IStepState, ITaskStep, MAX_PLAN_STEPS, stepEffect, stepGrants, stepNeedsApproval, stepRefusal, validatePlan } from './actionPlatformSteps.js';
+import { STEP_TOOLS } from './actionPlatformStepTools.js';
 import { buildReviewPrompt, parseReleaseVersion, parseReviewResult } from './actionPlatformAutomation.js';
 import { CiState, ciStateOf, IActionPlatformPipelineRun, latestRunFor } from './actionPlatformPipelines.js';
 import { budgetStatus } from './contextEngine/budgets.js';
@@ -258,6 +261,16 @@ export interface IEngineAgentRequest {
 	readonly resumeSessionId?: string;
 	readonly allowOnce?: readonly string[];
 	readonly testCommand?: readonly string[];
+	readonly policy?: PermissionPolicy;
+}
+
+/**
+ * An email a step sends: the recipients always come from the routine configuration.
+ */
+export interface IEngineEmail {
+	readonly to: readonly string[];
+	readonly subject: string;
+	readonly body: string;
 }
 
 export interface IEngineAgent {
@@ -298,10 +311,12 @@ export interface IEnginePorts {
 	warn?(taskId: string, appId: string, message: string): void;
 	readonly memory?: IMemoryPort;
 	routeCandidates?(): readonly IRouteCandidate[];
-	event?(taskId: string, appId: string, kind: string, text: string): void;
+	event?(taskId: string, appId: string, kind: string, text: string, stepId?: string): void;
 	initiative?(task: ITask): { readonly initiative: IInitiative; readonly tasks: readonly ITask[] } | undefined;
 	translate?(cwd: string, title: string, description: string): Promise<{ readonly title: string; readonly description: string } | undefined>;
 	plan?(cwd: string, title: string, description: string): Promise<ITaskPlan | undefined>;
+	planSteps?(cwd: string, prompt: string): Promise<string | undefined>;
+	sendEmail?(email: IEngineEmail): Promise<void>;
 }
 
 export function translationPrompt(title: string, description: string): string {
@@ -482,6 +497,12 @@ export class TaskEngine {
 				const deliver = lane.stage === LaneStage.Review && (pipeline ? stopsBefore !== LaneStage.Review : this.deploys());
 
 				if ((lane.stage === LaneStage.Review && !deliver) || lane.stage === LaneStage.Merged || lane.stage === stopsBefore) {
+					const waiting = await this.runCustomSteps(taskId, appId, token);
+
+					if (waiting) {
+						return this.setLane(taskId, appId, current => ({ ...current, status: 'waiting', blockedReason: waiting }));
+					}
+
 					return this.setLane(taskId, appId, current => ({ ...current, status: 'done' }));
 				}
 
@@ -542,7 +563,17 @@ export class TaskEngine {
 	}
 
 	async approveGate(taskId: string, appId: string): Promise<void> {
-		const stage = this.lane(taskId, appId).stage;
+		const lane = this.lane(taskId, appId);
+		const waitingStep = (this.task(taskId).plan ?? []).find(step => lane.stepStates?.[step.id]?.status === 'waiting');
+
+		if (waitingStep) {
+			await this.setStep(taskId, appId, waitingStep.id, { status: 'pending', approved: true });
+			await this.setLane(taskId, appId, current => ({ ...current, status: 'running', blockedReason: undefined }));
+
+			return;
+		}
+
+		const stage = lane.stage;
 
 		await this.setLane(taskId, appId, current => ({ ...current, approvedGates: [...current.approvedGates ?? [], stage], status: 'running', blockedReason: undefined }));
 	}
@@ -906,7 +937,17 @@ export class TaskEngine {
 	}
 
 	private planTask(taskId: string, appId: string): Promise<void> {
-		if (this.task(taskId).pipeline?.preset !== 'auto') {
+		const planned = this.task(taskId);
+
+		if (planned.stepPolicy && !planned.plan) {
+			const pendingSteps = this.plans.get(taskId) ?? this.planSteps(taskId, appId);
+
+			this.plans.set(taskId, pendingSteps);
+
+			return pendingSteps;
+		}
+
+		if (planned.pipeline?.preset !== 'auto' || planned.plan) {
 			return Promise.resolve();
 		}
 
@@ -923,6 +964,193 @@ export class TaskEngine {
 		this.plans.set(taskId, pending);
 
 		return pending;
+	}
+
+	private async planSteps(taskId: string, appId: string): Promise<void> {
+		const task = this.task(taskId);
+		const policy = task.stepPolicy!;
+		const autonomy = task.autonomy ?? this.ports.defaults().autonomy;
+		const auto = task.pipeline?.preset === 'auto';
+		let preset = task.pipeline?.preset ?? capPreset('auto', policy.powers, autonomy);
+		let planned: readonly { title: string; instruction: string; tool: string; inputFrom?: readonly string[] }[] = [];
+		let reason = '';
+
+		if (auto) {
+			const limit = capPreset('auto', policy.powers, autonomy);
+			const repo = this.ports.app(task, this.lane(taskId, appId))?.repo;
+			const output = repo ? await this.ports.planSteps?.(repo, planStepsPrompt(task.title, task.description, limit, STEP_TOOLS, MAX_PLAN_STEPS)).catch(() => undefined) : undefined;
+			const proposal = output ? parseStepPlan(output) : undefined;
+
+			preset = capPreset(proposal?.preset ?? limit, policy.powers, autonomy);
+			planned = proposal?.steps ?? [];
+			reason = proposal ? proposal.reason : 'The planner gave no valid plan, so the routine runs the furthest pipeline its permissions allow.';
+		}
+
+		const steps = buildStepPlan(preset, planned, policy.fixedSteps);
+		const grants = stepGrants(policy.powers, autonomy, policy.emailRecipients);
+		const { refused } = validatePlan(auto ? steps : steps.filter(step => step.kind === 'custom'), grants);
+		const refusedStates: Record<string, IStepState> = Object.fromEntries(refused.map(refusal => [refusal.step.id, { status: 'refused', error: refusal.reason, log: [`Refused: ${refusal.reason}`] }]));
+		const issueRefused = refused.some(refusal => refusal.step.stage === LaneStage.Issue);
+
+		await this.ports.store.update(taskId, current => ({
+			...current,
+			plan: steps,
+			createIssue: issueRefused ? false : current.createIssue,
+			pipeline: { preset, ask: validAskStages(preset).filter(stage => current.pipeline?.ask?.includes(stage)) },
+			apps: current.apps.map(lane => ({ ...lane, stepStates: { ...refusedStates, ...lane.stepStates } })),
+		}));
+		this.ports.event?.(taskId, appId, 'plan', `Pipeline: ${preset}. Steps: ${steps.map(step => step.title).join(', ')}${reason ? `. ${reason}` : ''}`);
+
+		for (const refusal of refused) {
+			this.ports.event?.(taskId, appId, 'step', `Refused ${refusal.step.title}: ${refusal.reason}`, refusal.step.id);
+		}
+	}
+
+	private async setStep(taskId: string, appId: string, stepId: string, change: Partial<IStepState>, line?: string): Promise<ITaskApp> {
+		if (line) {
+			this.ports.event?.(taskId, appId, 'step', line, stepId);
+		}
+
+		return this.setLane(taskId, appId, lane => {
+			const current: IStepState = lane.stepStates?.[stepId] ?? { status: 'pending' };
+			const log = line ? [...current.log ?? [], line].slice(-50) : current.log;
+
+			return { ...lane, stepStates: { ...lane.stepStates, [stepId]: { ...current, ...change, log } } };
+		});
+	}
+
+	/**
+	 * Runs the custom steps of the plan that are not done yet, and returns why the lane waits when a step needs approval.
+	 */
+	private async runCustomSteps(taskId: string, appId: string, token: CancellationToken): Promise<string | undefined> {
+		const task = this.task(taskId);
+
+		if (!task.stepPolicy) {
+			return undefined;
+		}
+
+		const autonomy = task.autonomy ?? this.ports.defaults().autonomy;
+		const grants = stepGrants(task.stepPolicy.powers, autonomy, task.stepPolicy.emailRecipients);
+
+		for (const step of task.plan ?? []) {
+			const state = this.lane(taskId, appId).stepStates?.[step.id];
+
+			if (step.kind !== 'custom' || state?.status === 'done' || state?.status === 'refused') {
+				continue;
+			}
+
+			if (token.isCancellationRequested) {
+				throw new TaskEngineError('user', 'Stopped');
+			}
+
+			const refusal = stepRefusal(step, grants);
+
+			if (refusal) {
+				await this.setStep(taskId, appId, step.id, { status: 'refused', error: refusal }, `Refused ${step.title}: ${refusal}`);
+				continue;
+			}
+
+			if (stepNeedsApproval(stepEffect(step), autonomy) && !state?.approved) {
+				await this.setStep(taskId, appId, step.id, { status: 'waiting' }, `Waiting for approval: ${step.title}`);
+
+				return `Waiting for your approval before ${step.title}`;
+			}
+
+			await this.runCustomStep(taskId, appId, step, token);
+		}
+
+		return undefined;
+	}
+
+	private stepInputs(taskId: string, appId: string, step: ITaskStep): { id: string; title: string; output: string }[] {
+		const plan = this.task(taskId).plan ?? [];
+		const lane = this.lane(taskId, appId);
+
+		return (step.inputFrom ?? []).flatMap(id => {
+			const source = plan.find(candidate => candidate.id === id);
+
+			if (!source) {
+				return [];
+			}
+
+			const output = source.kind === 'custom' ? lane.stepStates?.[id]?.output ?? '' : [...lane.stages ?? []].reverse().find(record => record.stage === source.stage && record.output)?.output ?? '';
+
+			return [{ id, title: source.title, output }];
+		});
+	}
+
+	private async runCustomStep(taskId: string, appId: string, step: ITaskStep, token: CancellationToken): Promise<void> {
+		await this.setStep(taskId, appId, step.id, { status: 'running', startedAt: Date.now(), finishedAt: undefined, error: undefined }, `Started: ${step.title}`);
+
+		try {
+			const output = await this.stepAgent(taskId, appId, step, token);
+			const result = step.tool === 'email' ? await this.sendStepEmail(taskId, step, output) : output;
+
+			await this.setStep(taskId, appId, step.id, { status: 'done', output: result.slice(0, 8000), finishedAt: Date.now() }, `Done: ${step.title}`);
+		} catch (err) {
+			if (err instanceof TaskEngineError && err.kind === 'user') {
+				await this.setStep(taskId, appId, step.id, { status: 'pending', finishedAt: Date.now() }, `Stopped: ${step.title}`);
+
+				throw err;
+			}
+
+			const message = err instanceof Error ? err.message : String(err);
+
+			await this.setStep(taskId, appId, step.id, { status: 'failed', error: message, finishedAt: Date.now() }, `Failed: ${step.title}: ${message}`);
+
+			throw new TaskEngineError('agent', `The step ${step.title} failed: ${message}`);
+		}
+	}
+
+	private async stepAgent(taskId: string, appId: string, step: ITaskStep, token: CancellationToken): Promise<string> {
+		const task = this.task(taskId);
+		const lane = this.lane(taskId, appId);
+		const app = this.app(taskId, appId);
+		const prompt = customStepPrompt(step, this.stepInputs(taskId, appId, step));
+		const result = await this.ports.agent.run({ task, lane, worktree: lane.worktreePath ?? app.repo, repo: app.repo, prompt, policy: step.tool === 'shell' ? undefined : 'strict' }, token);
+
+		await this.setLane(taskId, appId, current => ({
+			...current,
+			usage: {
+				...current.usage,
+				inputTokens: (current.usage?.inputTokens ?? 0) + result.usage.inputTokens,
+				outputTokens: (current.usage?.outputTokens ?? 0) + result.usage.outputTokens,
+			},
+		}));
+
+		if (result.stopped || token.isCancellationRequested) {
+			throw new TaskEngineError('user', 'Stopped');
+		}
+
+		if (result.guardStopped) {
+			throw new Error(`The execution guard stopped the agent: ${result.guardStopped}`);
+		}
+
+		if (result.timedOut) {
+			throw new Error('The agent timed out');
+		}
+
+		if (result.isError) {
+			throw new Error(agentFailureMessage(result.resultText, result.lastLines, result.denied));
+		}
+
+		return result.resultText;
+	}
+
+	private async sendStepEmail(taskId: string, step: ITaskStep, body: string): Promise<string> {
+		const recipients = this.task(taskId).stepPolicy?.emailRecipients ?? [];
+
+		if (!this.ports.sendEmail) {
+			throw new Error('Email sending is not configured.');
+		}
+
+		if (!recipients.length) {
+			throw new Error('The routine has no email recipients configured.');
+		}
+
+		await this.ports.sendEmail({ to: recipients, subject: redactLine(step.title), body: body.split('\n').map(line => redactLine(line)).join('\n') });
+
+		return `Email sent to ${recipients.length} recipient(s).`;
 	}
 
 	private isAudit(taskId: string): boolean {
