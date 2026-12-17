@@ -242,6 +242,7 @@
 	"sessionsWindowAllowedExtensions": [],
 	"actionPlatformCli": {
 		"pinned": "0.101.0",
-		"range": ">=0.101.0 <0.102.0"
+		"range": ">=0.101.0 <0.102.0",
+		"fallbacks": ["0.100.0", "0.99.0"]
 	}
 }
