@@ -366,9 +366,23 @@ class ActionPlatformLivePublisher extends Disposable implements IActionPlatformL
 			}
 
 			if (!quiet) {
-				this.enqueue(result.events);
+				this.enqueue(result.events.flatMap(draft => this.budgetStepLog(id, draft)));
 			}
 		}
+	}
+
+	private budgetStepLog(taskId: string, draft: ILiveDraft): ILiveDraft[] {
+		if (draft.type !== 'task.log' || !draft.app) {
+			return [draft];
+		}
+
+		if (this.configurationService.getValue<boolean>(ActionPlatformSettings.LiveLogs) === false) {
+			return [];
+		}
+
+		const kept = this.budget.take(taskId, draft.data.lines as readonly ILiveLine[]);
+
+		return kept.length ? [logDraft(taskId, draft.app, kept, draft.at, draft.data.step_id as string | undefined)] : [];
 	}
 
 	private async onRoutines(): Promise<void> {
