@@ -66,6 +66,9 @@ import {
 	shortenPath,
 } from '../common/actionPlatformMissionControl.js';
 import { initiativeLaneGraph, taskLaneRelations } from '../common/actionPlatformInitiatives.js';
+import { inspectPlanStep, laneForStep, planStepViews } from '../common/actionPlatformPipelineLayout.js';
+import { ITaskStep } from '../common/actionPlatformSteps.js';
+import { effectLabel } from '../common/actionPlatformStepTools.js';
 import { initiativeSiblingLanes, ITask, ITaskApp, LANE_STAGES, laneDependencyState, LaneStage, LaneStatus, readyToSend, TaskState } from '../common/actionPlatformTasks.js';
 import { IActionPlatformContextUpdates } from './actionPlatformContextUpdates.js';
 import { renderErrorAlert } from './actionPlatformErrorAlert.js';
@@ -285,6 +288,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 	private taskId: string | undefined;
 	private selectedApp: string | undefined;
 	private inspected: { appId: string; stage: LaneStage } | undefined;
+	private inspectedStep: { appId: string; stepId: string } | undefined;
 	private metricFilter: MetricKey | undefined;
 	private stageFilter: LaneStage | undefined;
 	private readonly expanded = new Map<string, boolean>();
@@ -373,6 +377,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			this.taskId = input.taskId;
 			this.selectedApp = undefined;
 			this.inspected = undefined;
+			this.inspectedStep = undefined;
 			this.metricFilter = undefined;
 			this.stageFilter = undefined;
 			this.expanded.clear();
@@ -835,7 +840,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			append(head, $('span.ap-td-faint')).textContent = localize('actionPlatform.mc.roundOf', "Round {0} of {1}", rounds.length, rounds.length);
 		}
 
-		this.renderRound(append(container, $('.ap-td-rounds')), current.apps, task.apps.length > 1, rounds.length - 1, false, store);
+		this.renderRound(append(container, $('.ap-td-rounds')), current.apps, task.apps.length > 1, rounds.length - 1, false, store, task.plan);
 
 		if (rounds.length < 2) {
 			return;
@@ -861,11 +866,11 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		const list = append(section, $('.ap-td-history-list'));
 
 		for (let index = previous - 1; index >= 0; index--) {
-			this.renderHistoryRow(list, rounds[index], index, store);
+			this.renderHistoryRow(list, rounds[index], index, store, task.plan);
 		}
 	}
 
-	private renderHistoryRow(list: HTMLElement, round: ITaskRound, index: number, store: DisposableStore): void {
+	private renderHistoryRow(list: HTMLElement, round: ITaskRound, index: number, store: DisposableStore, plan?: readonly ITaskStep[]): void {
 		const open = this.openRounds.has(index);
 		const row = append(list, $('.ap-td-history-row'));
 		const head = button(row, '.ap-td-history-head', '', store, () => {
@@ -897,11 +902,11 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		head.dataset.focusKey = `round/${index}`;
 
 		if (open) {
-			this.renderRound(append(row, $('.ap-td-history-body')), round.apps, round.apps.length > 1, index, true, store);
+			this.renderRound(append(row, $('.ap-td-history-body')), round.apps, round.apps.length > 1, index, true, store, plan);
 		}
 	}
 
-	private renderRound(container: HTMLElement, apps: readonly ITaskApp[], many: boolean, roundIndex: number, closed: boolean, store: DisposableStore): void {
+	private renderRound(container: HTMLElement, apps: readonly ITaskApp[], many: boolean, roundIndex: number, closed: boolean, store: DisposableStore, plan?: readonly ITaskStep[]): void {
 		new TaskDetailPipeline(container, {
 			apps,
 			many,
@@ -911,6 +916,16 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			onSelectStage: (stage, active) => {
 				this.stageFilter = active ? undefined : stage;
 				this.inspected = active || !this.selectedApp ? undefined : { appId: this.selectedApp, stage };
+				this.inspectedStep = undefined;
+				this.render();
+			},
+			plan: plan?.length ? plan : undefined,
+			activeStepId: closed ? undefined : this.inspectedStep?.stepId,
+			onSelectStep: (stepId, active) => {
+				const lane = laneForStep(apps, stepId, this.selectedApp);
+
+				this.inspectedStep = active || !lane ? undefined : { appId: lane.appId, stepId };
+				this.inspected = undefined;
 				this.render();
 			},
 		}, store);
@@ -943,6 +958,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 				this.metricFilter = undefined;
 				this.stageFilter = undefined;
 				this.inspected = undefined;
+				this.inspectedStep = undefined;
 				this.render();
 			}).dataset.focusKey = 'clearFilter';
 		}
@@ -989,7 +1005,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			const actionsCell = append(head, $('span.ap-td-col.actions'));
 
 			if (many) {
-				this.renderMiniProgress(statusCell, lane);
+				this.renderMiniProgress(statusCell, lane, task.plan);
 			}
 
 			append(statusCell, $(`span.ap-t-status.${tone || 'neutral'}`)).textContent = status;
@@ -1044,8 +1060,23 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		this.render();
 	}
 
-	private renderMiniProgress(container: HTMLElement, lane: ITaskApp): void {
+	private renderMiniProgress(container: HTMLElement, lane: ITaskApp, plan?: readonly ITaskStep[]): void {
 		const mini = append(container, $('span.ap-td-mini'));
+
+		if (plan?.length) {
+			const views = planStepViews(plan, [lane]);
+
+			mini.setAttribute('role', 'img');
+			mini.setAttribute('aria-label', views.map(view => `${view.step.kind === 'builtin' && view.step.stage ? stageLabel(view.step.stage) : view.step.title}: ${stepStateLabel(view.state)}`).join(', '));
+			mini.title = mini.getAttribute('aria-label')!;
+
+			for (const view of views) {
+				append(mini, $(`span.ap-td-mini-dot.${view.state}`));
+			}
+
+			return;
+		}
+
 		const states = LANE_STAGES.map(stage => laneStepState(lane, stage));
 
 		mini.setAttribute('role', 'img');
@@ -1164,7 +1195,7 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		button(detailActions, '.ap-td-btn.compact', localize('actionPlatform.mc.showLive', "Show Live Output"), store, () => this.showTab(lane.appId, 'live'));
 
 		if (task.apps.length > 1) {
-			this.renderStageChips(body, lane, store);
+			this.renderStageChips(body, task, lane, store);
 		}
 
 		const error = laneError(lane);
@@ -1195,14 +1226,21 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		}
 	}
 
-	private renderStageChips(container: HTMLElement, lane: ITaskApp, store: DisposableStore): void {
+	private renderStageChips(container: HTMLElement, task: ITask, lane: ITaskApp, store: DisposableStore): void {
 		const chips = append(container, $('.ap-td-lane-steps'));
+
+		if (task.plan?.length) {
+			this.renderPlanChips(chips, task.plan, lane, store);
+
+			return;
+		}
 
 		for (const stage of LANE_STAGES) {
 			const view = laneStepState(lane, stage);
 			const inspected = this.inspected?.appId === lane.appId && this.inspected.stage === stage;
 			const chip = button(chips, `.ap-td-lane-step.${view.state}`, '', store, () => {
 				this.inspected = inspected ? undefined : { appId: lane.appId, stage };
+				this.inspectedStep = undefined;
 				this.selectedApp = lane.appId;
 				this.render();
 			});
@@ -1211,6 +1249,29 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 			chip.dataset.focusKey = `chip/${lane.appId}/${stage}`;
 			chip.setAttribute('aria-pressed', String(inspected));
 			chip.setAttribute('aria-label', localize('actionPlatform.mc.chipLabel', "{0}: {1}. Show input and output.", stageLabel(stage), stepStateLabel(view.state)));
+			chip.title = chip.getAttribute('aria-label')!;
+		}
+	}
+
+	private renderPlanChips(chips: HTMLElement, plan: readonly ITaskStep[], lane: ITaskApp, store: DisposableStore): void {
+		for (const view of planStepViews(plan, [lane])) {
+			const step = view.step;
+			const custom = step.kind === 'custom';
+			const label = !custom && step.stage ? stageLabel(step.stage) : step.title;
+			const stage = step.stage;
+			const inspected = custom ? this.inspectedStep?.appId === lane.appId && this.inspectedStep.stepId === step.id : !!stage && this.inspected?.appId === lane.appId && this.inspected.stage === stage;
+			const chip = button(chips, `.ap-td-lane-step.${view.state}`, '', store, () => {
+				this.selectedApp = lane.appId;
+				this.inspected = !custom && stage && !inspected ? { appId: lane.appId, stage } : undefined;
+				this.inspectedStep = custom && !inspected ? { appId: lane.appId, stepId: step.id } : undefined;
+				this.render();
+			});
+
+			append(chip, $(`span.ap-td-mini-dot.${view.state}`));
+			append(chip, $('span')).textContent = label;
+			chip.dataset.focusKey = `chip/${lane.appId}/${step.id}`;
+			chip.setAttribute('aria-pressed', String(inspected));
+			chip.setAttribute('aria-label', localize('actionPlatform.mc.chipLabel', "{0}: {1}. Show input and output.", label, stepStateLabel(view.state)));
 			chip.title = chip.getAttribute('aria-label')!;
 		}
 	}
@@ -1232,7 +1293,54 @@ export class ActionPlatformMissionControlEditor extends EditorPane {
 		button(actions, '.ap-td-btn', localize('actionPlatform.mc.deny', "Deny"), store, () => this.engine.resolvePermission(task.id, lane.appId, false)).dataset.focusKey = `deny/${lane.appId}`;
 	}
 
+	private renderStepInspector(container: HTMLElement, task: ITask, store: DisposableStore): void {
+		const lane = this.inspectedStep && task.apps.find(entry => entry.appId === this.inspectedStep!.appId);
+		const step = this.inspectedStep && task.plan?.find(entry => entry.id === this.inspectedStep!.stepId);
+
+		if (!lane || !step) {
+			return;
+		}
+
+		const inspection = inspectPlanStep(lane, step.id);
+		const panel = append(container, $('.ap-td-card.ap-mc-inspector'));
+		const head = append(panel, $('.ap-mc-lane-head'));
+
+		panel.setAttribute('role', 'region');
+		panel.setAttribute('aria-label', localize('actionPlatform.mc.stepInspector', "Step inspector"));
+		append(head, $('h2')).textContent = `${lane.appName} \u00b7 ${step.title}`;
+		append(head, $(`span.ap-td-step-effect.${step.effect}`)).textContent = effectLabel(step.effect);
+
+		if (inspection.startedAt) {
+			append(head, $('span.ap-t-muted')).textContent = inspection.finishedAt ? formatElapsed(inspection.finishedAt - inspection.startedAt) : fromNow(inspection.startedAt, true);
+		}
+
+		iconButton(head, '.ap-td-btn.icon.compact.ap-t-end', Codicon.close, localize('actionPlatform.mc.close', "Close"), store, () => {
+			this.inspectedStep = undefined;
+			this.render();
+		}, false).dataset.focusKey = 'inspectorClose';
+
+		const sections: readonly (readonly [string, string, string])[] = [
+			[localize('actionPlatform.mc.stepLog', "Log"), inspection.log.join('\n'), localize('actionPlatform.mc.noStepLog', "No log lines yet.")],
+			[localize('actionPlatform.mc.outputLabel', "Output"), inspection.output ?? '', localize('actionPlatform.mc.noOutput', "No output yet.")],
+		];
+		const grid = append(panel, $('.ap-mc-io'));
+
+		for (const [label, text, empty] of sections) {
+			const column = append(grid, $('div'));
+
+			append(column, $('.ap-mc-label')).textContent = label;
+			append(column, $('pre.ap-mc-pre')).textContent = text ? redactSecrets(text) : empty;
+		}
+
+		if (inspection.error) {
+			append(panel, $('.ap-mc-label')).textContent = localize('actionPlatform.mc.stepError', "Error");
+			append(panel, $('pre.ap-mc-pre')).textContent = redactSecrets(inspection.error);
+		}
+	}
+
 	private renderInspector(container: HTMLElement, task: ITask, store: DisposableStore): void {
+		this.renderStepInspector(container, task, store);
+
 		const lane = this.inspected && task.apps.find(entry => entry.appId === this.inspected!.appId);
 
 		if (!lane || !this.inspected) {
