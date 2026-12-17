@@ -4,6 +4,8 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.24]
+
 ### Changed
 - Steps are open-ended: the planner turns every action a routine asks for into a step run by the agent with its own tools (including email), gated only by autonomy. The engine no longer sends email itself.
 
