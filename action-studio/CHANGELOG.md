@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.23]
+
+### Fixed
+- Routines no longer open a tracking issue (label `action-studio`) when Create issues is off, and audit findings are not turned into issues either.
+
 ## [1.150.0-action.22]
 
 ### Changed
