@@ -23,7 +23,7 @@
 	--ap-info: var(--vscode-textLink-foreground);
 	--ap-info-border: color-mix(in srgb, var(--ap-info) 45%, transparent);
 	--ap-mono: var(--vscode-editor-font-family, "Geist Mono", "SF Mono", Menlo, Consolas, monospace);
-	--ap-cols: 24px minmax(0, 1fr) 120px 132px 110px 168px;
+	--ap-cols: 24px minmax(200px, 1fr) 104px 120px 96px 150px;
 	--ap-ease: 120ms ease;
 	box-sizing: border-box;
 	display: flex;
@@ -868,9 +868,9 @@
 	color: var(--ap-muted);
 }
 
-@container ap-view (max-width: 760px) {
+@container ap-view (max-width: 900px) {
 	.action-platform-workspaces {
-		--ap-cols: 24px minmax(0, 1fr) 132px 168px;
+		--ap-cols: 24px minmax(0, 1fr) 120px 150px;
 	}
 
 	.action-platform-workspaces .ap-ws-col-branch,
