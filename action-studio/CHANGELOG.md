@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.28]
+
+### Fixed
+- The cron expression in the routine editor is always editable; typing in it switches the schedule to Custom cron (#101).
+
 ## [1.150.0-action.27]
 
 ### Fixed
