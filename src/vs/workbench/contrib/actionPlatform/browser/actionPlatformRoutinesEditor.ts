@@ -927,11 +927,12 @@ export class ActionPlatformRoutineEditor extends EditorPane {
 		if (this.cronOpen) {
 			cron = append(section, $('input.ap-rt-mono')) as HTMLInputElement;
 			cron.value = draft.cron;
-			cron.readOnly = current.frequency !== 'custom';
 			cron.dataset.focus = 'cron';
 			cron.setAttribute('aria-label', localize('actionPlatform.routine.cronLabel', "Cron expression"));
 			store.add(addDisposableListener(cron, EventType.INPUT, () => {
 				draft.cron = cron!.value;
+				this.freqOverride = 'custom';
+				frequency.value = 'custom';
 				update();
 				this.refreshErrors();
 			}));
