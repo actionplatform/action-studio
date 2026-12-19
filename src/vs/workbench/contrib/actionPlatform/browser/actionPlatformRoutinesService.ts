@@ -27,11 +27,6 @@ interface IHubInstallPlan {
 	readonly sha256: string;
 }
 
-interface IHubDownload {
-	readonly content: string;
-	readonly sha256: string;
-}
-
 export const IActionPlatformRoutines = createDecorator<IActionPlatformRoutines>('actionPlatformRoutines');
 
 export interface ISavedSkill {
@@ -347,9 +342,7 @@ export class ActionPlatformRoutinesService extends Disposable implements IAction
 
 		const id = encodeURIComponent(item.id);
 		const plan = await this.platform.request<IHubInstallPlan>(`/api/v1/hub/items/${id}/install:preview`, { method: 'POST', body: { target: 'claude', version: null } }, CancellationToken.None);
-		const download = await this.platform.request<IHubDownload>(`/api/v1/hub/items/${id}/versions/${encodeURIComponent(plan.version)}/download`, {}, CancellationToken.None);
-
-		await this.platform.installHubSkill({ slug: plan.slug, content: download.content, sha256: download.sha256, plannedSha256: plan.sha256 });
+		await this.platform.installHubSkill(`/api/v1/hub/items/${id}/versions/${encodeURIComponent(plan.version)}/download`, plan.slug, plan.sha256);
 		await this.platform.request(`/api/v1/hub/items/${id}/install`, { method: 'POST', body: { target: 'claude', version: plan.version } }, CancellationToken.None).catch(err => this.logService.warn('[action-platform hub] install record failed', err));
 	}
 }

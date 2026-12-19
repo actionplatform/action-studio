@@ -64,7 +64,7 @@ export interface IActionPlatformService {
 	cliResolution(refresh?: boolean): Promise<ICliResolution>;
 	installCli(): Promise<ICliResolution>;
 	installClaudePlugin(): Promise<IClaudePluginDetection>;
-	installHubSkill(request: IHubSkillInstallRequest): Promise<IHubSkillInstallResult>;
+	installHubSkill(downloadPath: string, slug: string, plannedSha256: string): Promise<IHubSkillInstallResult>;
 }
 
 export class ActionPlatformService extends Disposable implements IActionPlatformService {
@@ -162,7 +162,15 @@ export class ActionPlatformService extends Disposable implements IActionPlatform
 		return this.git<IClaudePluginDetection>(ActionPlatformRequestCommand.ClaudePluginInstall, {});
 	}
 
-	installHubSkill(request: IHubSkillInstallRequest): Promise<IHubSkillInstallResult> {
+	async installHubSkill(downloadPath: string, slug: string, plannedSha256: string): Promise<IHubSkillInstallResult> {
+		const session = await this.session();
+
+		if (!session) {
+			throw new Error(localize('actionPlatform.notSignedIn', "Sign in to Action Platform first."));
+		}
+
+		const request: IHubSkillInstallRequest = { slug, url: `${session.server}/${downloadPath.replace(/^\/+/, '')}`, headers: this.authProvider.requestHeaders(session), plannedSha256 };
+
 		return this.git<IHubSkillInstallResult>(ActionPlatformRequestCommand.HubSkillInstall, request);
 	}
 

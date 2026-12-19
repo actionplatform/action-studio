@@ -5,8 +5,8 @@
 
 export interface IHubSkillInstallRequest {
 	readonly slug: string;
-	readonly content: string;
-	readonly sha256: string;
+	readonly url: string;
+	readonly headers: Record<string, string>;
 	readonly plannedSha256: string;
 }
 
