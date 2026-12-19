@@ -1227,21 +1227,21 @@
 }
 
 @container ap-td (max-width: 1200px) {
-	.action-platform-tasks.ap-td .ap-td-btn:not(.icon) span:not(.codicon) {
+	.action-platform-tasks.ap-td .ap-td-btn:not(.icon):has(.codicon) span:not(.codicon) {
 		display: none;
 	}
 
-	.action-platform-tasks.ap-td .ap-td-btn:not(.icon):not(.compact) {
+	.action-platform-tasks.ap-td .ap-td-btn:not(.icon):not(.compact):has(.codicon) {
 		width: 32px;
 		padding: 0;
 		justify-content: center;
 	}
 
-	.action-platform-tasks.ap-td .ap-td-lane-head .ap-td-btn:not(.icon) span:not(.codicon) {
+	.action-platform-tasks.ap-td .ap-td-lane-head .ap-td-btn:not(.icon):has(.codicon) span:not(.codicon) {
 		display: inline;
 	}
 
-	.action-platform-tasks.ap-td .ap-td-lane-head .ap-td-btn:not(.icon) {
+	.action-platform-tasks.ap-td .ap-td-lane-head .ap-td-btn:not(.icon):has(.codicon) {
 		width: auto;
 		padding: 0 10px;
 	}
