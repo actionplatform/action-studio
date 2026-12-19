@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { ITask, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
-import { cliErrorMessage, cronFromSpec, effectivePowers, groupAppChoices, routineSearchMatches, specFromCron, buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, routineProblems, validateRoutine } from '../../common/actionPlatformRoutines.js';
+import { cliErrorMessage, findHubItem, hubItemsFromApi, cronFromSpec, effectivePowers, groupAppChoices, routineSearchMatches, specFromCron, buildRoutineDescription, cronPresetId, routineMatchesFilter, routineStatus, DEFAULT_POWERS, IRoutine, isRoutineDue, nextCronRun, nextRoutineId, normalizeRoutine, parseCron, parseHubSearch, routinePipelinePreset, routineProblems, validateRoutine } from '../../common/actionPlatformRoutines.js';
 
 suite('ActionPlatform routines', () => {
 
@@ -165,5 +165,19 @@ suite('ActionPlatform routines', () => {
 		assert.deepStrictEqual(groupAppChoices(choices, 'WEB / n').length, 0);
 		assert.deepStrictEqual(groupAppChoices(choices, 'job').map(group => group.project), ['automation']);
 		assert.deepStrictEqual(groupAppChoices(choices, 'web', 2).map(group => group.apps.length), [2]);
+	});
+
+	test('hub items from the API keep skills and their latest version', () => {
+		assert.deepStrictEqual(
+			hubItemsFromApi({ items: [{ id: 'a', slug: 'sentry-watch', kind: 'skill', description: 'Watch', latest: '1.2.0' }, { id: 'b', slug: 'tool', kind: 'plugin' }, { id: 'c', slug: 'no-version', kind: 'skill', latest: null }] }),
+			[{ id: 'a', slug: 'sentry-watch', description: 'Watch', version: '1.2.0' }, { id: 'c', slug: 'no-version', description: '', version: '' }]
+		);
+		assert.deepStrictEqual(hubItemsFromApi(undefined), []);
+	});
+
+	test('hub item lookup prefers the unscoped skill with that slug', () => {
+		assert.strictEqual(findHubItem([{ id: 'p', slug: 's', kind: 'skill', project_id: 'x' }, { id: 'o', slug: 's', kind: 'skill' }, { id: 'z', slug: 's', kind: 'plugin' }], 's')?.id, 'o');
+		assert.strictEqual(findHubItem([{ id: 'p', slug: 's', kind: 'skill', project_id: 'x' }], 's')?.id, 'p');
+		assert.strictEqual(findHubItem([], 's'), undefined);
 	});
 });

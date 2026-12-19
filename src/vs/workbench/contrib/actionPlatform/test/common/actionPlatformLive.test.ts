@@ -5,7 +5,7 @@
 
 import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { agentLogLine, backoffMs, currentLiveStage, eventBytes, heartbeatDraft, ILiveApp, ILiveEvent, interpretPush, LIVE_TRUNCATED_LINE, LiveLogBudget, LiveProjectPauses, liveStage, pausesAfter, redactLine, routineEvents, splitBatches, taskEvents, taskSource, toEvent, trimOutbox } from '../../common/actionPlatformLive.js';
+import { agentLogLine, backoffMs, currentLiveStage, eventBytes, heartbeatDraft, ILiveApp, ILiveEvent, interpretPush, interpretPushResponse, interpretPushStatus, LIVE_TRUNCATED_LINE, LiveLogBudget, LiveProjectPauses, liveStage, pausesAfter, redactLine, routineEvents, splitBatches, taskEvents, taskSource, toEvent, trimOutbox } from '../../common/actionPlatformLive.js';
 import { IRoutine } from '../../common/actionPlatformRoutines.js';
 import { ITask, ITaskApp, LaneStage, TASK_SCHEMA_VERSION, TaskState } from '../../common/actionPlatformTasks.js';
 
@@ -286,5 +286,16 @@ suite('ActionPlatform live', () => {
 
 	test('the heartbeat counts what runs', () => {
 		assert.deepStrictEqual(heartbeatDraft(2, 3, 5), { type: 'machine.heartbeat', at: 5, data: { running_tasks: 2, active_routines: 3 } });
+	});
+
+	test('push answers map to results', () => {
+		assert.deepStrictEqual(
+			[interpretPushResponse({ accepted: 2, duplicates: 1, rejected: [{ seq: 3, reason: 'sharing_off' }], last_seq: 9 }), interpretPushResponse(undefined)],
+			[{ kind: 'ok', accepted: 2, duplicates: 1, rejected: [{ seq: 3, reason: 'sharing_off' }], lastSeq: 9 }, { kind: 'ok', accepted: 0, duplicates: 0, rejected: [], lastSeq: undefined }]
+		);
+		assert.deepStrictEqual(
+			[interpretPushStatus(403, ''), interpretPushStatus(413, ''), interpretPushStatus(429, ''), interpretPushStatus(500, 'boom\nmore'), interpretPushStatus(502, '')],
+			[{ kind: 'noScope' }, { kind: 'tooBig' }, { kind: 'rateLimited', afterMs: 30000 }, { kind: 'failed', message: 'boom' }, { kind: 'failed', message: 'HTTP 502' }]
+		);
 	});
 });
