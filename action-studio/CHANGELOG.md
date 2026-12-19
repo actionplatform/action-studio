@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.31]
+
+### Changed
+
+- Hub search, hub install and Live push call the API with the Studio session; the CLI is needed only for agent MCP
+
 ## [1.150.0-action.30]
 
 ### Fixed
