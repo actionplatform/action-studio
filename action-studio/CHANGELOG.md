@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.30]
+
+### Fixed
+
+- Windows: CLI install and version probe use UTF-8 and a single PATH (#105)
+
 ## [1.150.0-action.29]
 
 ### Fixed
