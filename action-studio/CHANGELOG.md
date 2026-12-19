@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.33]
+
+### Fixed
+
+- Text-only buttons such as Send to Agent, Allow Once, Deny and Retry no longer collapse in narrow task panels
+
 ## [1.150.0-action.32]
 
 ### Fixed
