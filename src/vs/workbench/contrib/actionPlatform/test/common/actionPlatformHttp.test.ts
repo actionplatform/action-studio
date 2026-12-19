@@ -82,7 +82,7 @@ suite('ActionPlatform main-process transport', () => {
 
 		await assert.rejects(
 			sendActionPlatformRequest(new ChannelActionPlatformTransport(channel), 'https://cloud.example.io', 'x', {}, CancellationToken.None),
-			(err: unknown) => err instanceof ActionPlatformNetworkError && err.message === 'Could not reach cloud.example.io. Check the server URL and your connection.'
+			(err: unknown) => err instanceof ActionPlatformNetworkError && err.message === 'Could not reach cloud.example.io (Failed to fetch). Check the server URL and your connection.'
 		);
 	});
 });

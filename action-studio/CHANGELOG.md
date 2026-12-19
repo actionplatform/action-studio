@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.29]
+
+### Fixed
+
+- The unreachable-server error now shows the underlying reason (#103)
+
 ## [1.150.0-action.28]
 
 ### Fixed
