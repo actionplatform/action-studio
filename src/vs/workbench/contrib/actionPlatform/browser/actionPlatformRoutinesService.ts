@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { RunOnceScheduler } from '../../../../base/common/async.js';
+import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { dirname, joinPath } from '../../../../base/common/resources.js';
@@ -15,10 +16,21 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
-import { cliErrorMessage, IHubItem, IRoutine, IRoutineRun, MAX_ROUTINE_RUNS, nextCronRun, nextRoutineId, normalizeRoutine, parseHubSearch, validateRoutine } from '../common/actionPlatformRoutines.js';
+import { findHubItem, hubItemsFromApi, IHubApiItem, IHubItem, IRoutine, IRoutineRun, MAX_ROUTINE_RUNS, nextCronRun, nextRoutineId, normalizeRoutine, validateRoutine } from '../common/actionPlatformRoutines.js';
 import { readJsonWithBackup, writeJsonSafely } from '../common/actionPlatformSafeJson.js';
 import { parseSkillFrontmatter } from '../common/actionPlatformSkills.js';
-import { IActionPlatformTaskEngine } from './actionPlatformTaskEngineService.js';
+import { IActionPlatformService } from './actionPlatformService.js';
+
+interface IHubInstallPlan {
+	readonly slug: string;
+	readonly version: string;
+	readonly sha256: string;
+}
+
+interface IHubDownload {
+	readonly content: string;
+	readonly sha256: string;
+}
 
 export const IActionPlatformRoutines = createDecorator<IActionPlatformRoutines>('actionPlatformRoutines');
 
@@ -91,8 +103,8 @@ export class ActionPlatformRoutinesService extends Disposable implements IAction
 		@IFileService private readonly fileService: IFileService,
 		@IEnvironmentService environmentService: IEnvironmentService,
 		@IPathService private readonly pathService: IPathService,
-		@IActionPlatformTaskEngine private readonly engine: IActionPlatformTaskEngine,
 		@ILogService private readonly logService: ILogService,
+		@IActionPlatformService private readonly platform: IActionPlatformService,
 	) {
 		super();
 
@@ -313,26 +325,32 @@ export class ActionPlatformRoutinesService extends Disposable implements IAction
 	}
 
 	async searchHub(query: string): Promise<IHubItem[]> {
-		const home = await this.pathService.userHome();
-		const argv = ['action-platform', 'hub', 'search', '--kind', 'skill', ...query.trim() ? ['--query', query.trim()] : []];
-		const result = await this.engine.runCli(home.fsPath, argv, 60_000);
+		const params = new URLSearchParams({ kind: 'skill' });
 
-		const items = parseHubSearch(result.output);
-
-		if (result.code !== 0 && !items.length) {
-			throw new Error(cliErrorMessage(result.output) || localize('actionPlatform.routines.hubFailed', "The hub search failed."));
+		if (query.trim()) {
+			params.set('q', query.trim());
 		}
 
-		return items;
+		const body = await this.platform.request<{ readonly items?: readonly IHubApiItem[] }>(`/api/v1/hub/items?${params}`, {}, CancellationToken.None);
+
+		return hubItemsFromApi(body);
 	}
 
 	async installFromHub(slug: string): Promise<void> {
-		const home = await this.pathService.userHome();
-		const result = await this.engine.runCli(home.fsPath, ['action-platform', 'hub', 'install', slug, '--yes', '--force'], 120_000);
+		const params = new URLSearchParams({ kind: 'skill', q: slug });
+		const list = await this.platform.request<{ readonly items?: readonly IHubApiItem[] }>(`/api/v1/hub/items?${params}`, {}, CancellationToken.None);
+		const item = findHubItem(list.items ?? [], slug);
 
-		if (result.code !== 0) {
-			throw new Error(cliErrorMessage(result.output) || localize('actionPlatform.routines.hubInstallFailed', "The install failed."));
+		if (!item?.id) {
+			throw new Error(localize('actionPlatform.routines.hubNotFound', "Skill {0} was not found in the hub.", slug));
 		}
+
+		const id = encodeURIComponent(item.id);
+		const plan = await this.platform.request<IHubInstallPlan>(`/api/v1/hub/items/${id}/install:preview`, { method: 'POST', body: { target: 'claude', version: null } }, CancellationToken.None);
+		const download = await this.platform.request<IHubDownload>(`/api/v1/hub/items/${id}/versions/${encodeURIComponent(plan.version)}/download`, {}, CancellationToken.None);
+
+		await this.platform.installHubSkill({ slug: plan.slug, content: download.content, sha256: download.sha256, plannedSha256: plan.sha256 });
+		await this.platform.request(`/api/v1/hub/items/${id}/install`, { method: 'POST', body: { target: 'claude', version: plan.version } }, CancellationToken.None).catch(err => this.logService.warn('[action-platform hub] install record failed', err));
 	}
 }
 
