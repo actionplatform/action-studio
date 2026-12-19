@@ -81,7 +81,17 @@ export interface ICliLocator {
 export async function childEnv(extra?: Readonly<Record<string, string>>, cliDir?: string): Promise<NodeJS.ProcessEnv> {
 	const path = await loginShellPath();
 
-	return { ...process.env, PATH: cliDir ? `${cliDir}${delimiter}${path}` : path, NO_COLOR: '1', ...sanitizeExtraEnv(extra) };
+	const merged: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1', PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', ...sanitizeExtraEnv(extra) };
+
+	for (const key of Object.keys(merged)) {
+		if (key.toUpperCase() === 'PATH') {
+			delete merged[key];
+		}
+	}
+
+	merged.PATH = cliDir ? `${cliDir}${delimiter}${path}` : path;
+
+	return merged;
 }
 
 export async function which(command: string): Promise<string | undefined> {
