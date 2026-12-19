@@ -4,6 +4,12 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+## [1.150.0-action.32]
+
+### Fixed
+
+- Hub install downloads the skill zip as binary and verifies its sha256
+
 ## [1.150.0-action.31]
 
 ### Changed
