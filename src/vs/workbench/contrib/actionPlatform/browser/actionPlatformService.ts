@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { IHubSkillInstallRequest, IHubSkillInstallResult } from '../../../../platform/actionPlatformRequest/common/actionPlatformHubInstall.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Event } from '../../../../base/common/event.js';
 import {
@@ -63,6 +64,7 @@ export interface IActionPlatformService {
 	cliResolution(refresh?: boolean): Promise<ICliResolution>;
 	installCli(): Promise<ICliResolution>;
 	installClaudePlugin(): Promise<IClaudePluginDetection>;
+	installHubSkill(request: IHubSkillInstallRequest): Promise<IHubSkillInstallResult>;
 }
 
 export class ActionPlatformService extends Disposable implements IActionPlatformService {
@@ -158,6 +160,10 @@ export class ActionPlatformService extends Disposable implements IActionPlatform
 
 	installClaudePlugin(): Promise<IClaudePluginDetection> {
 		return this.git<IClaudePluginDetection>(ActionPlatformRequestCommand.ClaudePluginInstall, {});
+	}
+
+	installHubSkill(request: IHubSkillInstallRequest): Promise<IHubSkillInstallResult> {
+		return this.git<IHubSkillInstallResult>(ActionPlatformRequestCommand.HubSkillInstall, request);
 	}
 
 	private git<T>(command: ActionPlatformRequestCommand, arg: object): Promise<T> {

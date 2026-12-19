@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { IntervalTimer, RunOnceScheduler } from '../../../../base/common/async.js';
-import { VSBuffer } from '../../../../base/common/buffer.js';
+import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
 import { OperatingSystem, OS } from '../../../../base/common/platform.js';
@@ -21,14 +21,15 @@ import { ILogService } from '../../../../platform/log/common/log.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
-import { ActionPlatformSettings } from '../common/actionPlatform.js';
+import { ActionPlatformApiError, ActionPlatformSettings } from '../common/actionPlatform.js';
 import {
 	agentLogLine, backoffMs, heartbeatDraft, ILiveApp, ILiveBatch, ILiveDraft, ILiveEvent, ILiveLine, ILiveMachine, ILiveRoutineSnapshot, ILiveTaskSnapshot, IRedactContext, LiveLogBudget, LivePushResult,
-	LIVE_BATCH_MAX_EVENTS, LiveProjectPauses, interpretPush, logDraft, pausesAfter, redactLine, routineEvents, splitBatches, taskEvents, toEvent, trimOutbox,
+	LIVE_BATCH_MAX_EVENTS, LiveProjectPauses, interpretPushResponse, interpretPushStatus, logDraft, pausesAfter, redactLine, routineEvents, splitBatches, taskEvents, toEvent, trimOutbox,
 } from '../common/actionPlatformLive.js';
 import { readJsonWithBackup, writeJsonSafely } from '../common/actionPlatformSafeJson.js';
 import { ITask, TaskState } from '../common/actionPlatformTasks.js';
 import { scheduleLabel } from './actionPlatformRoutineParts.js';
+import { IActionPlatformService } from './actionPlatformService.js';
 import { IActionPlatformRoutines } from './actionPlatformRoutinesService.js';
 import { IAgentLaneEvent, IActionPlatformTaskEngine } from './actionPlatformTaskEngineService.js';
 import { IActionPlatformTasksService } from './actionPlatformTasksService.js';
@@ -57,8 +58,14 @@ const FLUSH_MS = 1000;
 const LOG_FLUSH_MS = 500;
 const PERSIST_MS = 2000;
 const HEARTBEAT_MS = 30_000;
-const PUSH_TIMEOUT_MS = 60_000;
 const RECENT_TASK_MS = 24 * 60 * 60_000;
+
+interface ILivePushResponse {
+	readonly accepted?: number;
+	readonly duplicates?: number;
+	readonly rejected?: readonly { readonly seq: number; readonly reason: string }[];
+	readonly last_seq?: number;
+}
 
 interface IMachineFile {
 	readonly id: string;
@@ -88,29 +95,21 @@ function osLabel(): string {
 	}
 }
 
-class CliLiveTransport implements ILiveTransport {
+class ApiLiveTransport implements ILiveTransport {
 
-	private counter = 0;
+	constructor(private readonly platform: IActionPlatformService) { }
 
-	constructor(
-		private readonly engine: IActionPlatformTaskEngine,
-		private readonly fileService: IFileService,
-		private readonly folder: URI,
-	) { }
-
-	async push(cwd: string, batch: ILiveBatch): Promise<LivePushResult> {
-		const file = joinPath(this.folder, `batch-${++this.counter}.json`);
-
+	async push(_cwd: string, batch: ILiveBatch): Promise<LivePushResult> {
 		try {
-			await this.fileService.writeFile(file, VSBuffer.fromString(JSON.stringify(batch)));
+			const body = await this.platform.request<ILivePushResponse>('/api/v1/live/events', { method: 'POST', body: batch }, CancellationToken.None);
 
-			const result = await this.engine.runCli(cwd, ['action-platform', 'live', 'push', '--file', file.fsPath, '--json'], PUSH_TIMEOUT_MS);
-
-			return interpretPush(result.code, result.output);
+			return interpretPushResponse(body);
 		} catch (err) {
+			if (err instanceof ActionPlatformApiError) {
+				return interpretPushStatus(err.status, err.message);
+			}
+
 			return { kind: 'failed', message: err instanceof Error ? err.message : String(err) };
-		} finally {
-			await this.fileService.del(file).catch(() => undefined);
 		}
 	}
 }
@@ -161,11 +160,12 @@ class ActionPlatformLivePublisher extends Disposable implements IActionPlatformL
 		@IProductService private readonly productService: IProductService,
 		@IPathService private readonly pathService: IPathService,
 		@ILogService private readonly logService: ILogService,
+		@IActionPlatformService platform: IActionPlatformService,
 	) {
 		super();
 		this.folder = joinPath(dirname(environmentService.userRoamingDataHome), 'actionPlatform', 'live');
 		this.machineFile = joinPath(this.folder, 'machine.json');
-		this.transport = new CliLiveTransport(engine, fileService, this.folder);
+		this.transport = new ApiLiveTransport(platform);
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration(ActionPlatformSettings.LiveEnabled)) {
 				this.apply();

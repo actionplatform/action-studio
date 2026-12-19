@@ -376,6 +376,7 @@ export function normalizeFixedSteps(value: unknown): IRoutineFixedStep[] {
 }
 
 export interface IHubItem {
+	readonly id?: string;
 	readonly slug: string;
 	readonly description: string;
 	readonly version: string;
@@ -389,6 +390,30 @@ export function cliErrorMessage(output: string): string {
 	const error = lines.findIndex(line => /^error\b/i.test(line));
 
 	return (error >= 0 ? lines.slice(error) : lines.slice(-2)).join(' ');
+}
+
+export interface IHubApiItem {
+	readonly id?: string;
+	readonly slug?: string;
+	readonly kind?: string;
+	readonly description?: string;
+	readonly latest?: string | null;
+	readonly project_id?: string | null;
+	readonly app_id?: string | null;
+}
+
+/** Skills of a `GET hub/items` answer, as hub search rows. */
+export function hubItemsFromApi(body: { readonly items?: readonly IHubApiItem[] } | undefined): IHubItem[] {
+	return (body?.items ?? [])
+		.filter(item => typeof item.slug === 'string' && item.slug && (!item.kind || item.kind === 'skill'))
+		.map(item => ({ id: item.id, slug: item.slug as string, description: item.description ?? '', version: item.latest ?? '' }));
+}
+
+/** The hub item a slug names, preferring one that is not scoped to a project or app. */
+export function findHubItem(items: readonly IHubApiItem[], slug: string): IHubApiItem | undefined {
+	const same = items.filter(item => item.slug === slug && (!item.kind || item.kind === 'skill'));
+
+	return same.find(item => !item.project_id && !item.app_id) ?? same[0];
 }
 
 export function parseHubSearch(output: string): IHubItem[] {
