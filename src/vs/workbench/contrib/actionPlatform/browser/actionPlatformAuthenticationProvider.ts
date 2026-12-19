@@ -243,6 +243,12 @@ export class ActionPlatformAuthenticationProvider extends Disposable implements 
 		}
 	}
 
+	requestHeaders(session: IActionPlatformSession): Record<string, string> {
+		const organization = this.organization;
+
+		return organization ? { Authorization: `Bearer ${session.accessToken}`, 'X-Organization': organization } : { Authorization: `Bearer ${session.accessToken}` };
+	}
+
 	private get organization(): string | undefined {
 		return this.configurationService.getValue<string>(ActionPlatformSettings.Organization)?.trim() || undefined;
 	}
