@@ -552,6 +552,19 @@ function parseBody(output: string): ILivePushBody | undefined {
 	}
 }
 
+export function interpretPushResponse(body: { readonly accepted?: number; readonly duplicates?: number; readonly rejected?: readonly ILiveRejection[]; readonly last_seq?: number } | undefined): LivePushResult {
+	return { kind: 'ok', accepted: body?.accepted ?? 0, duplicates: body?.duplicates ?? 0, rejected: body?.rejected ?? [], lastSeq: body?.last_seq };
+}
+
+export function interpretPushStatus(status: number, message: string): LivePushResult {
+	switch (status) {
+		case 403: return { kind: 'noScope' };
+		case 413: return { kind: 'tooBig' };
+		case 429: return { kind: 'rateLimited', afterMs: 30_000 };
+		default: return { kind: 'failed', message: firstLine(message, 200) || `HTTP ${status}` };
+	}
+}
+
 export function interpretPush(code: number, output: string): LivePushResult {
 	const body = parseBody(output);
 
