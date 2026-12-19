@@ -26,8 +26,10 @@ export interface IActionPlatformTransport {
 
 export class ActionPlatformNetworkError extends Error {
 
-	constructor(readonly host: string) {
-		super(localize('actionPlatform.unreachable', "Could not reach {0}. Check the server URL and your connection.", host));
+	constructor(readonly host: string, readonly reason?: string) {
+		super(reason
+			? localize('actionPlatform.unreachableReason', "Could not reach {0} ({1}). Check the server URL and your connection.", host, reason)
+			: localize('actionPlatform.unreachable', "Could not reach {0}. Check the server URL and your connection.", host));
 		this.name = 'ActionPlatformNetworkError';
 	}
 }
@@ -71,7 +73,7 @@ export async function sendActionPlatformRequest<T>(transport: IActionPlatformTra
 			throw err;
 		}
 
-		throw new ActionPlatformNetworkError(hostOf(server));
+		throw new ActionPlatformNetworkError(hostOf(server), err instanceof Error ? err.message : undefined);
 	}
 
 	const data = response.body ? safeParse(response.body) : undefined;
