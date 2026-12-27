@@ -31,6 +31,8 @@ import { ActionPlatformRequestCommand, CLI_RESOLUTION_EVENT } from '../../../../
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IActionPlatformChannel } from '../common/actionPlatformChannel.js';
+import { ACTION_PLATFORM_STREAM_EVENT, ActionPlatformStreamMessage, IActionPlatformStreamRequest } from '../../../../platform/actionPlatformRequest/common/actionPlatformEventStream.js';
+import { ACTION_PLATFORM_EVENTS_STREAM_PATH } from '../common/actionPlatformEventStream.js';
 import { AuthenticationSessionsChangeEvent } from '../../../services/authentication/common/authentication.js';
 import { ActionPlatformAuthenticationProvider, IActionPlatformSession } from './actionPlatformAuthenticationProvider.js';
 
@@ -50,6 +52,7 @@ export interface IActionPlatformService {
 	session(): Promise<IActionPlatformSession | undefined>;
 	request<T>(path: string, options: IActionPlatformRequestOptions, token: CancellationToken): Promise<T>;
 	webUrl(path: string): Promise<string | undefined>;
+	eventStream(lastEventId: string | undefined): Promise<Event<ActionPlatformStreamMessage> | undefined>;
 	gitStatus(dir: string, fetch: boolean): Promise<IActionPlatformGitStatus>;
 	gitClone(url: string, dir: string): Promise<IActionPlatformGitStatus>;
 	gitPull(dir: string): Promise<IActionPlatformGitPullResult>;
@@ -112,6 +115,24 @@ export class ActionPlatformService extends Disposable implements IActionPlatform
 		const session = await this.session();
 
 		return session ? `${session.server}/${path.replace(/^\/+/, '')}` : undefined;
+	}
+
+	async eventStream(lastEventId: string | undefined): Promise<Event<ActionPlatformStreamMessage> | undefined> {
+		const session = await this.session();
+
+		if (!session || !this.channel) {
+			return undefined;
+		}
+
+		const headers: Record<string, string> = { Authorization: `Bearer ${session.accessToken}`, Accept: 'text/event-stream' };
+
+		if (lastEventId) {
+			headers['Last-Event-ID'] = lastEventId;
+		}
+
+		const request: IActionPlatformStreamRequest = { url: `${session.server.replace(/\/+$/, '')}/${ACTION_PLATFORM_EVENTS_STREAM_PATH}`, headers };
+
+		return this.channel.listen<ActionPlatformStreamMessage>(ACTION_PLATFORM_STREAM_EVENT, request);
 	}
 
 	gitStatus(dir: string, fetch: boolean): Promise<IActionPlatformGitStatus> {

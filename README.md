@@ -62,6 +62,19 @@ On first launch a sign-in card offers three ways in:
 
 A self-hosted server is set with Use a self-hosted server or the `actionPlatform.serverUrl` setting. Plain `http` is accepted only for `localhost` and `127.0.0.1`.
 
+### Live updates and fallbacks
+
+With `actionPlatform.events.stream` on, Studio follows the platform event stream and refreshes pipelines, pull requests and the App page when something changes. The setting is off by default.
+
+No feature fails hard when the server lacks something Studio relies on:
+
+| Studio relies on | Used for | Without it |
+|---|---|---|
+| Event stream (`GET /api/v1/events/stream`) | Refreshing as soon as something changes | Polling with backoff, and only the local event bus. The stream stops on 401, 403 and 404 and reconnects after other failures |
+| Repository URL and default branch in the projects list | Cloning, the App page header, the base of task worktrees | One app request per clone; `origin` and `origin/HEAD` of the local clone in local mode; `actionPlatform.tasks.baseBranch` (`develop`) |
+| Device sign-in page | Signing in | Sign In with Token, or the existing CLI login |
+| Adding apps through the API | Not used by Studio | Add apps on the web |
+
 ### Workspaces
 
 The Workspaces page (`Action Platform: Open Workspaces`) lists the organizations you belong to on the left and the projects and apps of the selected organization on the right. Each app shows its branch, its sync state (Synced, Behind, Not cloned, Syncing) and the last sync time. Filter by state, search by name, select apps and Sync them in one step, or Clone and Open a single app.
@@ -173,6 +186,7 @@ More detail in [action-studio/README.md](action-studio/README.md).
 | `actionPlatform.organization` | `""` | Organization id or slug sent as `X-Organization`, for tokens that reach every organization. |
 | `actionPlatform.tokenScope` | `read,write,release,admin` | Scopes of the token issued at sign-in. `read` is always included. |
 | `actionPlatform.workspaceRoot` | `~/ActionStudio` | Folder where apps are cloned, as `<root>/<organization>/<project>/<app>`. |
+| `actionPlatform.events.stream` | `false` | Refresh from the platform event stream; polling keeps running. |
 | `actionPlatform.sync.onOpen` | `true` | Fast-forward pull every cloned app when the window opens. |
 | `actionPlatform.sync.newApps` | `false` | Select and clone apps that appear on the platform after the first load. |
 | `actionPlatform.sync.refreshInterval` | `5` | Minutes between refreshes of the organizations, projects and apps list. |
