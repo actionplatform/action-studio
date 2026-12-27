@@ -297,9 +297,9 @@ export class ActionPlatformWorkspaces extends Disposable implements IActionPlatf
 		this.setBusy(app.key, true);
 
 		try {
-			const view = await this.backend.current.appView(app, CancellationToken.None);
+			const url = app.app.url || (await this.backend.current.appView(app, CancellationToken.None)).detail.url;
 
-			this.gitStatus.set(app.key, await this.platform.gitClone(view.detail.url, app.folder.fsPath));
+			this.gitStatus.set(app.key, await this.platform.gitClone(url, app.folder.fsPath));
 			this.markSynced(app.key);
 			await this.updateWorkspaceFiles([app]);
 		} catch (err) {

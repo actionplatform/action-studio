@@ -22,6 +22,7 @@ export const enum ActionPlatformSettings {
 	LiveEnabled = 'actionPlatform.live.enabled',
 	LiveMachineName = 'actionPlatform.live.machineName',
 	LiveLogs = 'actionPlatform.live.logs',
+	EventsStream = 'actionPlatform.events.stream',
 }
 
 export const enum ActionPlatformCommands {

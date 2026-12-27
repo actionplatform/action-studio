@@ -34,6 +34,7 @@ import {
 	IActionPlatformResponse,
 	isAllowedActionPlatformUrl,
 } from '../common/actionPlatformRequest.js';
+import { ACTION_PLATFORM_STREAM_EVENT, actionPlatformEventStream, IActionPlatformStreamRequest } from '../common/actionPlatformEventStream.js';
 import { IActionPlatformGitCloneRequest, IActionPlatformGitStatusRequest, TaskGitRequest } from '../common/actionPlatformGit.js';
 import { AGENT_PROCESS_EVENT, IAgentSignalRequest, IAgentSpawnRequest, IAgentWriteRequest, ICommandRunRequest } from '../common/actionPlatformAgentProcess.js';
 import { IHubSkillInstallRequest } from '../common/actionPlatformHubInstall.js';
@@ -53,7 +54,11 @@ export class ActionPlatformRequestChannel extends Disposable implements IServerC
 		this.cli.start();
 	}
 
-	listen<T>(_ctx: unknown, event: string): Event<T> {
+	listen<T>(_ctx: unknown, event: string, arg?: unknown): Event<T> {
+		if (event === ACTION_PLATFORM_STREAM_EVENT) {
+			return actionPlatformEventStream(arg as IActionPlatformStreamRequest, (url, init) => net.fetch(url, init)) as Event<unknown> as Event<T>;
+		}
+
 		if (event === AGENT_PROCESS_EVENT) {
 			return this.agents.onEvent as Event<unknown> as Event<T>;
 		}

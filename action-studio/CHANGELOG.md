@@ -4,6 +4,11 @@ All notable changes to Action Studio. Format based on [Keep a Changelog](https:/
 
 ## [Unreleased]
 
+### Added
+
+- `actionPlatform.events.stream` refreshes pipelines, pull requests and the App page from the platform event stream, with polling as the fallback (#15)
+- The README lists what Studio does when the platform lacks a feature (#15)
+
 ## [1.150.0-action.33]
 
 ### Fixed

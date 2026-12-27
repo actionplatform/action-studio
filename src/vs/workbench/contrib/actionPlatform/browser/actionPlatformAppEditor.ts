@@ -46,6 +46,7 @@ import { IActionPlatformSession } from './actionPlatformAuthenticationProvider.j
 import { webPath } from './actionPlatformDelivery.js';
 import { IActionPlatformDocuments } from './actionPlatformDocuments.js';
 import { appPath } from './actionPlatformPipelines.js';
+import { IActionPlatformPlatformEvents } from './actionPlatformPlatformEvents.js';
 import { IActionPlatformAppIssues } from './actionPlatformAppIssues.js';
 import { AppIssuesTab, AppServerOnlyTab } from './actionPlatformAppLocalTabs.js';
 import { IActionPlatformBackend } from './actionPlatformBackendService.js';
@@ -141,6 +142,7 @@ export class ActionPlatformAppEditor extends EditorPane {
 		@IMarkdownRendererService private readonly markdownRenderer: IMarkdownRendererService,
 		@IActionPlatformBackend private readonly backend: IActionPlatformBackend,
 		@IActionPlatformAppIssues private readonly appIssues: IActionPlatformAppIssues,
+		@IActionPlatformPlatformEvents private readonly platformEvents: IActionPlatformPlatformEvents,
 	) {
 		super(ActionPlatformAppEditor.ID, group, telemetryService, themeService, storageService);
 	}
@@ -149,6 +151,12 @@ export class ActionPlatformAppEditor extends EditorPane {
 		this.root = append(parent, $('.action-platform-app'));
 		this._register(this.platform.onDidChangeSessions(() => this.loadSession()));
 		this._register(this.backend.onDidChange(() => this.loadSession()));
+		this._register(this.platformEvents.onDidReceive(event => {
+			if (this.app && event.app_id === this.app.app.id) {
+				this.delay = POLL_BACKOFF.min;
+				this.poller.schedule(500);
+			}
+		}));
 		this._register(this.workspaces.onDidChange(() => {
 			if (!this.app && this.input instanceof ActionPlatformAppInput) {
 				this.bind(this.input);
